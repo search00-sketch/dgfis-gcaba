@@ -153,9 +153,17 @@ function main(workbook: ExcelScript.Workbook): Resultado {
 
 // ---------------------------------------------------------------- utilidades
 function buscarHoja(wb: ExcelScript.Workbook, nombre: string): ExcelScript.Worksheet {
-  const h = wb.getWorksheets().find(s => norm(s.getName()) === norm(nombre));
-  if (!h) throw new Error(`No existe la hoja "${nombre}". Hojas: ${wb.getWorksheets().map(s => s.getName()).join(", ")}`);
-  return h;
+  // Bucle común a propósito: Power Automate no admite llamadas a la API de
+  // Excel (getName) dentro de callbacks de .find()/.map() ("findAsync is not
+  // a function"), aunque desde Excel sí funcionen.
+  const hojas = wb.getWorksheets();
+  const nombres: string[] = [];
+  for (let i = 0; i < hojas.length; i++) {
+    const n = hojas[i].getName();
+    if (norm(n) === norm(nombre)) return hojas[i];
+    nombres.push(n);
+  }
+  throw new Error(`No existe la hoja "${nombre}". Hojas: ${nombres.join(", ")}`);
 }
 function valoresDe(h: ExcelScript.Worksheet): (string | number | boolean)[][] {
   const r = h.getUsedRange(true);

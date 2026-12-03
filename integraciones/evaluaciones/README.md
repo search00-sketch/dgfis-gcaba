@@ -66,7 +66,14 @@ constantes y las expresiones del principio del script.
 ### 1. Ejecutar script (Excel Online (Business))
 - **Ubicación**: el sitio de SharePoint del grupo de evaluación de desempeño.
 - **Biblioteca de documentos**: Documentos.
-- **Archivo**: `EVALUACIÓN DE DESEMPEÑO.xlsx`.
+- **Archivo**: el Excel de evaluaciones (hoy se llama `Por mes EVALUACIÓN DE DESEMPEÑO.xlsx`).
+
+> Si el sitio no aparece en la lista de **Ubicación**, elegir *Introducir valor
+> personalizado* y escribir `sites/<host>,<id del sitio>,<id de la web>`. En
+> **Biblioteca** va el id de la biblioteca (`b!…`). Los ids se obtienen con la
+> API REST de SharePoint (`/_api/site?$select=Id`, `/_api/web?$select=Id`, y la
+> lista del archivo). Con esos dos valores, el selector de **Archivo** ya muestra
+> el Excel.
 - **Script**: *Sincronizar evaluaciones al portal*.
 
 ### 2. HTTP — renombrarla **Login portal**
@@ -123,6 +130,7 @@ Rama paralela con **Configurar ejecución posterior → "ha fallado"** sobre
 |---|---|---|
 | Ejecutar script | `No existe la hoja "CARGAS NUEVAS"` / `no encontré los encabezados` | Se renombró una hoja o columna en el Excel. Corregir el Excel o las constantes del script. |
 | Ejecutar script | `no tiene evaluaciones` | La hoja quedó vacía: el script corta a propósito para no vaciar el portal. |
+| Ejecutar script | `… .findAsync is not a function` (u otro `…Async`) | Desde Power Automate los scripts no admiten llamadas a la API de Excel (`getName()`, `getValues()`…) dentro de callbacks de `.find()`, `.map()`, `.forEach()`, etc. Desde Excel sí funcionan, así que el error aparece recién en el flujo. Usar un bucle `for` común. |
 | Login portal | `400 INVALID_LOGIN_CREDENTIALS` | Email o contraseña del usuario de servicio mal escritos. |
 | Login portal | `400 API key not valid` | La `key=` de la URI no es el `apiKey` de `config.js`. |
 | Guardar en portal | `403 PERMISSION_DENIED` | El usuario de servicio no tiene el módulo **evaluaciones** o lo tiene en "sólo ver"; o su perfil no existe en `usuarios/`. |
