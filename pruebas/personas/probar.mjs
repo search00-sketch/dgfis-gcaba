@@ -84,6 +84,8 @@ assert.ok(P.validarTalonario({ id: 'x', tipo: 'secuestro', desde: 9, hasta: 3, d
 // ---- patentes ----
 assert.strictEqual(P.normPatente('ab 123-cd'), 'AB123CD');
 assert.ok(P.patenteConFormato('AB123CD') && P.patenteConFormato('ABC123') && !P.patenteConFormato('12'));
+assert.deepStrictEqual(P.categoriasDeRol('Chofer'), ['Chofer']);
+assert.deepStrictEqual(P.categoriasDeRol('Coordinador Zonal'), ['Coordinador']);
 // ---- planilla ACTAS 2026 ----
 assert.deepStrictEqual(P.celdaNumero('0009180 '), { n: 9180, nota: '' });
 assert.deepStrictEqual(P.celdaNumero('31900 entregado a legales 24/11/2026'), { n: 31900, nota: 'entregado a legales 24/11/2026' });

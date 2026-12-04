@@ -94,6 +94,7 @@ const CATEGORIAS = ['Inspector', 'Chofer', 'Coordinador', 'Administrativo', 'Jef
 function categoriasDeRol(rol) {
   const r = String(rol || '').toUpperCase();
   if (!r) return [];
+  if (r.includes('CHOFER')) return ['Chofer'];
   if (r.includes('INSPECTOR')) return ['Inspector'];
   if (r.includes('COORDINADOR')) return ['Coordinador'];
   if (r.includes('ADMINISTRATIVO')) return ['Administrativo'];
