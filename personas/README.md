@@ -16,6 +16,7 @@ novedades, las zonas ni las actas actuales: sólo las lee.
 | `store.js` | Estado en memoria + guardado; las pestañas se redibujan con `alCambiar()` |
 | `logica.js` | Lógica pura (DNI/CUIL, fusión de duplicados, talonarios, patentes). Se prueba en Node |
 | `tab-personas.js`, `tab-talonarios.js`, `tab-vehiculos.js`, `tab-importar.js` | Una pestaña cada una; se bajan al abrirla |
+| `dominio.js` | Reglas de gestión de personal (turnos, licencias, compensatorios) y conversión de las novedades actuales. Ver `docs/superpowers/specs/2026-12-04-gestion-personal-v2-design.md` |
 | `dom.js`, `app.css` | Ayudas de DOM y estilos propios |
 
 Probar la lógica: `node pruebas/personas/probar.mjs [backup.json]`
