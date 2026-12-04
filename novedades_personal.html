@@ -53,6 +53,10 @@
 .confirm-box{background:#fff3cd;border:1.5px solid #ffc107;padding:14px;margin-bottom:14px;font-size:13px}
 .confirm-box strong{color:#856404}
 .lic-dates{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+/* Estado de la nómina: selección múltiple (filtra la tabla y la descarga) */
+.estado-multi{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--c-line-soft);background:#fff;padding:5px 10px;font-size:.82rem}
+.estado-multi .em-lbl{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--c-ink-mut)}
+.estado-multi label{display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -188,8 +192,8 @@
 <div class="panel" id="panel-nomina">
   <div class="toolbar">
     <button class="btn btn-azul" onclick="abrirModalPersona(null)">+ Agregar persona</button>
-    <button class="btn btn-verde" onclick="exportarActivos()">⬇ Exportar activos</button>
-    <button class="btn btn-gris" onclick="exportarNominaCompleta()">⬇ Nómina completa</button>
+    <button class="btn btn-verde" onclick="exportarNominaFiltrada()" title="Descarga las personas que muestra la tabla (estados, turno, rol y búsqueda elegidos)">⬇ Exportar Excel</button>
+    <button class="btn btn-gris" onclick="exportarNominaCompleta()" title="Todas las personas, sin filtros">⬇ Nómina completa</button>
     <input class="search-input" id="nom-buscar" placeholder="🔍 Nombre o DNI…" oninput="diferir('renderNomina')">
     <select class="ctrl" id="nom-turno" onchange="renderNomina()"><option value="">Todos los turnos</option></select>
     <select class="ctrl" id="nom-rol" onchange="renderNomina()">
@@ -197,10 +201,12 @@
       <option>Inspector</option><option>Coordinador Zonal</option>
       <option>Coordinador General</option><option>Chofer</option><option>Administrativo</option>
     </select>
-    <select class="ctrl" id="nom-estado" onchange="renderNomina()">
-      <option value="">Todos</option><option value="Activo" selected>Activos</option>
-      <option value="Licencia">Con licencia</option><option value="Baja">Bajas</option>
-    </select>
+    <span class="estado-multi" id="nom-estado" title="Estados a mostrar y descargar (sin ninguno tildado: todos)">
+      <span class="em-lbl">Estado</span>
+      <label><input type="checkbox" value="Activo" checked onchange="renderNomina()"> Activos</label>
+      <label><input type="checkbox" value="Licencia" onchange="renderNomina()"> Con licencia</label>
+      <label><input type="checkbox" value="Baja" onchange="renderNomina()"> Bajas</label>
+    </span>
   </div>
   <div class="table-info" id="nom-info"></div>
   <div class="table-wrap">
@@ -1049,13 +1055,13 @@ function renderNomina(){
   const busq=(document.getElementById("nom-buscar").value||"").toLowerCase();
   const filtTurno=document.getElementById("nom-turno").value;
   const filtRol=document.getElementById("nom-rol").value;
-  const filtEst=document.getElementById("nom-estado").value;
+  const filtEst=estadosNomina();
   let lista=window.nomina.filter(p=>{
     if(busq&&!coincideTexto(p.nombre.toLowerCase(),busq)&&!(p.dni||"").includes(busq))return false;
     if(filtTurno&&p.turno!==filtTurno)return false;
     if(filtRol&&(p.rol||"Inspector")!==filtRol)return false;
     const est=getEstadoPersona(p,hoy);
-    if(filtEst&&est!==filtEst)return false;
+    if(filtEst.length&&!filtEst.includes(est))return false;
     return true;
   }).sort((a,b)=>(a.nombre||"").localeCompare(b.nombre||""));
   lista=ordenarLista(lista,"nom",(p,campo)=>campo==="estado"?getEstadoPersona(p,hoy):(campo==="rol"?(p.rol||"Inspector"):p[campo]));
@@ -1068,6 +1074,7 @@ function renderNomina(){
     +thOrden("nom","estado","Estado","renderNomina")
     +"<span>Acciones</span>";
 
+  _nominaFiltrada=lista;
   document.getElementById("nom-info").textContent=lista.length+" personas";
   document.getElementById("nom-body").innerHTML=lista.map(p=>{
     const est=getEstadoPersona(p,hoy);
@@ -1433,9 +1440,22 @@ async function confirmarGuardarNovedad(){
 // ============================================================
 //  EXPORTACIONES
 // ============================================================
-function exportarActivos(){
+// Estados tildados en la Nómina (Activo / Licencia / Baja). Ninguno = todos.
+function estadosNomina(){
+  return [...document.querySelectorAll("#nom-estado input:checked")].map(c=>c.value);
+}
+// Lo que muestra la tabla de Nómina (estados + turno + rol + búsqueda), en
+// el mismo orden. Antes el botón descargaba siempre sólo los activos.
+var _nominaFiltrada=null;
+function exportarNominaFiltrada(){
   const hoy=getFecha();
-  exportNominaExcel(window.nomina.filter(p=>getEstadoPersona(p,hoy)==="Activo"),"nomina_activos_"+hoy+".xlsx","ACTIVOS");
+  if(!_nominaFiltrada)renderNomina();
+  const lista=_nominaFiltrada||[];
+  if(!lista.length){toast("No hay personas con esos filtros para exportar.");return;}
+  const NOMBRE={Activo:"activos",Licencia:"licencia",Baja:"bajas"};
+  const ests=estadosNomina();
+  const etiqueta=ests.length&&ests.length<3?ests.map(e=>NOMBRE[e]).join("_"):"todos";
+  exportNominaExcel(lista,"nomina_"+etiqueta+"_"+hoy+".xlsx",("NOMINA "+etiqueta.replace(/_/g," + ")).toUpperCase());
 }
 function exportarNominaCompleta(){exportNominaExcel(window.nomina,"nomina_completa_"+getFecha()+".xlsx","NOMINA COMPLETA");}
 async function exportarHistorialNovedades(){
