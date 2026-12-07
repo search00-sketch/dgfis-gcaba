@@ -111,5 +111,130 @@ service cloud.firestore {
         allow write: if puedeEditar('asignacion') || puedeEditar('novedades');
       }
     }
+
+    // >>> VNA-Dgfis (no editar a mano: se genera con scripts/combinar-reglas.mjs del repo VNA-Dgfis)
+    // Reglas que necesita VNA-Dgfis. NO se despliegan desde este repo.
+    //
+    // Firestore tiene UN solo archivo de reglas por proyecto y hoy vive en el repo
+    // del portal (dgfis-gcaba/firestore.rules). Desplegar otro archivo desde acá
+    // reemplazaría las reglas de todos los módulos. Todo lo de abajo se pega en
+    // ese archivo, al final del `match /databases/{database}/documents { … }`, y
+    // usa funciones que ya existen ahí (perfil, esAdmin, tieneModulo, puedeEditar).
+    //
+    // Probadas con el emulador: tests/reglas.mjs (ver README, "Reglas de Firestore").
+    //
+    // Qué garantizan (para quien no es administrador; un admin puede todo):
+    //  - Edición normal: cambia UN registro por escritura, con la versión siguiente
+    //    (_v), firmado por el usuario logueado (modificadoPor, aprobadoPor…), y con su
+    //    línea de historial escrita en la MISMA operación.
+    //  - Importación masiva (planilla de talonarios, Excel de vehículos): puede tocar
+    //    muchos registros pero no borrar ninguno, y tiene que estar respaldada por una
+    //    línea "importación" de ese mismo usuario de los últimos 15 minutos.
+    //  - Talonarios, vehículos y personas sólo los borra un admin (borrar = marcar
+    //    borrado). Las novedades las puede borrar cualquier editor.
+    //  - El índice (numChunks) sólo sube, es entero y tiene tope: no se puede "esconder"
+    //    la colección ni colgar la app.
+    //  - El historial sólo se agrega: nadie lo edita ni lo borra, y quién/cuándo los
+    //    pone el servidor, no el cliente.
+
+    // ---- Funciones de VNA-Dgfis ----
+    function vnaHist(h) {
+      return getAfter(/databases/$(database)/documents/personas_historial/$(h)).data;
+    }
+    // Firma de un campo de autoría: no cambia, o la pone el usuario logueado.
+    function vnaFirma(n, v, campo) {
+      return n.get(campo, null) == v.get(campo, null) || n.get(campo, null) == perfil().username;
+    }
+    // Igual, pero se puede quitar (al reabrir una licencia se borra quién la aprobó).
+    function vnaFirmaQuitable(n, v, campo) {
+      return vnaFirma(n, v, campo) || n.get(campo, null) == null;
+    }
+    function vnaAutoresOk(n, v) {
+      return vnaFirma(n, v, 'modificadoPor') && vnaFirma(n, v, 'actualizadoPor') && vnaFirma(n, v, 'creadoPor')
+        && vnaFirma(n, v, 'borradoPor') && vnaFirmaQuitable(n, v, 'aprobadoPor') && vnaFirmaQuitable(n, v, 'rechazadoPor');
+    }
+    // Pasar a Aprobada / Rechazada exige quedar firmada por quien lo hace.
+    function vnaAprobacionOk(n, v) {
+      return n.get('estadoLic', '') == v.get('estadoLic', '')
+        || ((n.get('estadoLic', '') != 'Aprobada' || n.get('aprobadoPor', '') == perfil().username)
+            && (n.get('estadoLic', '') != 'Rechazada' || n.get('rechazadoPor', '') == perfil().username));
+    }
+    // Borrar (marcar borrado) sólo donde corresponde; des-borrar sólo un admin.
+    function vnaBorradoOk(n, v, soloAdminBorra) {
+      return n.get('borrado', false) == v.get('borrado', false)
+        || (!soloAdminBorra && v.get('borrado', false) == false && n.get('borrado', false) == true);
+    }
+    function vnaVersionOk(n, v) {
+      return n.get('_v', -1) == v.get('_v', 0) + 1;
+    }
+    // Escritura de un no-admin en un documento con un mapa de registros
+    // ("registros" en los chunks, "items" en personas_config/vehiculos).
+    function vnaEscrituraOk(mapa, soloAdminBorra) {
+      let d = request.resource.data;
+      let antes = resource == null ? {} : resource.data.get(mapa, {});
+      let despues = d.get(mapa, {});
+      let cambio = despues.diff(antes);
+      let ult = d.get('ult', {});
+      let h = vnaHist(ult.get('h', '-'));
+      return d.keys().hasOnly([mapa, 'ult'])
+        && cambio.removedKeys().size() == 0
+        && ult.get('uid', '') == request.auth.uid
+        && h.uid == request.auth.uid
+        && (ult.get('id', '') == '*'
+          ? h.accion == 'importacion' && request.time < h.cuando + duration.value(15, 'm')
+          : cambio.affectedKeys().hasOnly([ult.id])
+            && h.id == ult.id && h.cuando == request.time
+            && vnaVersionOk(despues[ult.id], antes.get(ult.id, {}))
+            && vnaAutoresOk(despues[ult.id], antes.get(ult.id, {}))
+            && vnaAprobacionOk(despues[ult.id], antes.get(ult.id, {}))
+            && vnaBorradoOk(despues[ult.id], antes.get(ult.id, {}), soloAdminBorra));
+    }
+    // Índice de una colección en chunks: entero, sólo sube, con tope.
+    function vnaIndiceOk() {
+      let n = request.resource.data.get('numChunks', -1);
+      return request.resource.data.keys().hasOnly(['numChunks'])
+        && n is int && n <= 1000
+        && n >= (resource == null ? 0 : resource.data.get('numChunks', 0));
+    }
+    function vnaChunk(soloAdminBorra) {
+      return puedeEditar('personas') && (esAdmin() || vnaEscrituraOk('registros', soloAdminBorra));
+    }
+    function vnaIndice() {
+      return puedeEditar('personas') && (esAdmin() || vnaIndiceOk());
+    }
+
+    // ---- Personas (ficha única por DNI), talonarios y novedades: colecciones en chunks ----
+    match /personas_chunks/{doc}     { allow read: if tieneModulo('personas'); allow create, update: if vnaChunk(true);  allow delete: if esAdmin(); }
+    match /personas_tal_chunks/{doc} { allow read: if tieneModulo('personas'); allow create, update: if vnaChunk(true);  allow delete: if esAdmin(); }
+    match /personas_nov_chunks/{doc} { allow read: if tieneModulo('personas'); allow create, update: if vnaChunk(false); allow delete: if esAdmin(); }
+    match /personas_meta/{doc}       { allow read: if tieneModulo('personas'); allow create, update: if vnaIndice();     allow delete: if esAdmin(); }
+    match /personas_tal_meta/{doc}   { allow read: if tieneModulo('personas'); allow create, update: if vnaIndice();     allow delete: if esAdmin(); }
+    match /personas_nov_meta/{doc}   { allow read: if tieneModulo('personas'); allow create, update: if vnaIndice();     allow delete: if esAdmin(); }
+
+    // ---- Listas: vehículos (un documento con un mapa "items"); tipos, zonas y feriados sólo admin ----
+    match /personas_config/{doc} {
+      allow read: if tieneModulo('personas');
+      allow create, update: if puedeEditar('personas') && (esAdmin() || (doc == 'vehiculos' && vnaEscrituraOk('items', true)));
+      allow delete: if esAdmin();
+    }
+
+    // CBU, IMEI, contacto de emergencia: sólo administradores.
+    match /personas_sensibles/{dni} { allow read, write: if esAdmin(); }
+
+    // Hoja del día (etapa 2): marcas de asistencia y zona.
+    match /personas_dia/{fecha}      { allow read: if tieneModulo('personas'); allow write: if puedeEditar('personas'); }
+
+    // ---- Historial de cambios (una línea por cambio; se escribe junto con el cambio) ----
+    match /personas_historial/{id} {
+      allow read: if tieneModulo('personas');
+      allow create: if puedeEditar('personas')
+        && request.resource.data.keys().hasOnly(['col', 'id', 'dni', 'accion', 'cambios', 'uid', 'usuario', 'cuando'])
+        && request.resource.data.accion in ['alta', 'edicion', 'borrado', 'aprobacion', 'importacion']
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.usuario == perfil().username
+        && request.resource.data.cuando == request.time;
+      allow update, delete: if false;
+    }
+    // <<< VNA-Dgfis
   }
 }
