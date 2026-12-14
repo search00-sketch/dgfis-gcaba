@@ -8,6 +8,8 @@
 <script src="config.js"></script>
 <script src="utils.js?v=7"></script>
 <script src="personal-auth.js?v=9"></script>
+<script type="module" src="base-dgfis-alta.js"></script>
+<script>window.addEventListener('DOMContentLoaded',function(){var f=document.querySelector('.add-user-form');if(f&&window.BaseDgfisAlta)window.BaseDgfisAlta.montar(f,{necesitaClave:false});});</script>
 <script src="personal-nav.js?v=6"></script>
 <link rel="stylesheet" href="estilo-comun.css?v=15">
 <link rel="manifest" href="/manifest.json">
@@ -600,6 +602,9 @@ window.addUser = async function() {
     showAdminToast('El usuario solo puede tener letras, números y guión bajo.', 'err'); return;
   }
 
+  const bd = window.BaseDgfisAlta ? window.BaseDgfisAlta.leer() : null;
+  if (bd && bd.error) { showAdminToast(bd.error, 'err'); return; }
+
   try {
     const existeLookup = await getDoc(doc(db, 'login_lookup', username));
     if (existeLookup.exists()) { showAdminToast('Ese nombre de usuario ya existe.', 'err'); return; }
@@ -623,6 +628,15 @@ window.addUser = async function() {
     document.getElementById('newPass').value     = '';
     document.getElementById('newRole').value     = 'viewer';
     showAdminToast('✅ Usuario ' + username + ' creado correctamente.', 'ok');
+    if (bd) {
+      try {
+        await window.BaseDgfisAlta.alta({ email, nombre, clave: pass }, bd.datos);
+        window.BaseDgfisAlta.limpiar();
+        showAdminToast('✅ También quedó dado de alta en Base DGFIS (' + bd.datos.rol + ').', 'ok');
+      } catch (e2) {
+        showAdminToast('⚠️ Usuario creado acá, pero NO en Base DGFIS: ' + e2.message, 'err');
+      }
+    }
     loadUserTable();
   } catch(e) {
     showAdminToast('Error al crear usuario: ' + e.message, 'err');
