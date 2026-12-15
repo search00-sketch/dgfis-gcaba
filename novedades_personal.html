@@ -301,6 +301,7 @@
     <label style="font-size:.78rem;color:#777;display:flex;align-items:center;gap:4px">Desde<input type="date" class="pinput" id="rank-desde" onchange="renderRanking()"></label>
     <label style="font-size:.78rem;color:#777;display:flex;align-items:center;gap:4px">Hasta<input type="date" class="pinput" id="rank-hasta" onchange="renderRanking()"></label>
     <select class="ctrl" id="rank-turno" onchange="renderRanking()"><option value="">Todos los turnos</option></select>
+    <select class="ctrl" id="rank-modalidad" onchange="renderRanking()" title="Modalidad de contratación (columna MODALIDAD de la nómina)"><option value="">Todas las modalidades</option></select>
     <button class="btn btn-gris btn-sm" onclick="limpiarFiltrosRanking()">✕ Limpiar filtros</button>
     <button class="btn btn-verde" onclick="exportarRankingExcel()">⬇ Exportar Excel</button>
   </div>
@@ -1986,6 +1987,7 @@ function calcularRanking(){
   const desde=document.getElementById("rank-desde").value;
   const hasta=document.getElementById("rank-hasta").value;
   const turnoFiltro=document.getElementById("rank-turno").value;
+  const modFiltro=document.getElementById("rank-modalidad").value;
   const tipos=(window.tiposNovedad||[]).filter(t=>t!=="Presente");
   const porPersona={},cortes=compCortes();
   window.novedades.forEach(n=>{
@@ -2004,8 +2006,12 @@ function calcularRanking(){
     const p=personaPorId(n.personaId);
     if(!p||getEstadoPersona(p,todayISO())==="Baja")return; // dados de baja (o borrados de la nómina) no van al ranking
     if(turnoFiltro&&p.turno!==turnoFiltro)return;
+    if(modFiltro){
+      const m=modalidadRanking(p);
+      if(modFiltro==="__sin__"?m:m!==modFiltro)return;
+    }
     if(!porPersona[n.personaId]){
-      porPersona[n.personaId]={personaId:n.personaId,nombre:p?p.nombre:n.personaId,turno:p?p.turno:"",counts:{},total:0};
+      porPersona[n.personaId]={personaId:n.personaId,nombre:p?p.nombre:n.personaId,turno:p?p.turno:"",modalidad:modalidadRanking(p),counts:{},total:0};
     }
     const reg=porPersona[n.personaId];
     reg.counts[n.tipo]=(reg.counts[n.tipo]||0)+1;
@@ -2013,13 +2019,40 @@ function calcularRanking(){
   });
   return {tipos,filas:Object.values(porPersona)};
 }
+// Modalidad de contratación de la nómina (CLS, PP, PT…). Se normaliza a
+// mayúsculas porque en la nómina hay variantes como "Pt".
+function modalidadRanking(p){return String((p&&p.modalidad)||"").trim().toUpperCase();}
+// Las opciones salen de la nómina activa (no de una lista fija), así aparece
+// cualquier modalidad nueva sin tocar el código. CLS/PP/PT van primero.
+function poblarModalidadRanking(){
+  const sel=document.getElementById("rank-modalidad");
+  if(!sel)return;
+  const hoy=todayISO(),vals=new Set();let sinDato=false;
+  (window.nomina||[]).forEach(p=>{
+    if(getEstadoPersona(p,hoy)==="Baja")return;
+    const m=modalidadRanking(p);
+    if(m)vals.add(m);else sinDato=true;
+  });
+  const prim=["CLS","PP","PT"];
+  const lista=[...prim.filter(m=>vals.has(m)),...[...vals].filter(m=>!prim.includes(m)).sort()];
+  const firma=lista.join("|")+(sinDato?"|__sin__":"");
+  if(sel.dataset.firma===firma)return;
+  const actual=sel.value;
+  sel.innerHTML="<option value=\"\">Todas las modalidades</option>"
+    +lista.map(m=>"<option value=\""+esc(m)+"\">"+esc(m)+"</option>").join("")
+    +(sinDato?"<option value=\"__sin__\">Sin modalidad</option>":"");
+  sel.dataset.firma=firma;
+  sel.value=[...sel.options].some(o=>o.value===actual)?actual:"";
+}
 function limpiarFiltrosRanking(){
   document.getElementById("rank-desde").value="";
   document.getElementById("rank-hasta").value="";
   document.getElementById("rank-turno").value="";
+  document.getElementById("rank-modalidad").value="";
   renderRanking();
 }
 function renderRanking(){
+  poblarModalidadRanking();
   const {tipos,filas}=calcularRanking();
   const st=ordenEstado("rank");
   // thOrden()/ordenClick() meten "campo" tal cual dentro de un onclick="..."
@@ -2068,7 +2101,7 @@ function exportarRankingExcel(){
   if(!filas.length){toast("Sin novedades para exportar en este rango.");return;}
   const ordenadas=[...filas].sort((a,b)=>b.total-a.total);
   const rows=ordenadas.map(f=>{
-    const row={"Nombre":f.nombre,"Turno":f.turno};
+    const row={"Nombre":f.nombre,"Turno":f.turno,"Modalidad":f.modalidad};
     tipos.forEach(t=>{row[t]=f.counts[t]||0;});
     row["Total"]=f.total;
     return row;
