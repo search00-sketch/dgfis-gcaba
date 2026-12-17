@@ -302,6 +302,7 @@
     <label style="font-size:.78rem;color:#777;display:flex;align-items:center;gap:4px">Hasta<input type="date" class="pinput" id="rank-hasta" onchange="renderRanking()"></label>
     <select class="ctrl" id="rank-turno" onchange="renderRanking()"><option value="">Todos los turnos</option></select>
     <select class="ctrl" id="rank-modalidad" onchange="renderRanking()" title="Modalidad de contratación (columna MODALIDAD de la nómina)"><option value="">Todas las modalidades</option></select>
+    <input class="search-input" id="rank-buscar" placeholder="🔍 Nombre o DNI…" oninput="diferir('renderRanking')" style="flex:0 1 200px">
     <button class="btn btn-gris btn-sm" onclick="limpiarFiltrosRanking()">✕ Limpiar filtros</button>
     <button class="btn btn-verde" onclick="exportarRankingExcel()">⬇ Exportar Excel</button>
   </div>
@@ -1983,11 +1984,15 @@ function exportarCompensatoriosExcel(){
 // registro cuenta 1 vez sin importar si es de un solo día o un rango
 // (licencia) — mismo criterio que el resto de la app (Historial también
 // lista un renglón por registro, no uno por día cubierto).
-function calcularRanking(){
+// aplicarNombre=false devuelve todo lo que pasa los demás filtros, sin el
+// buscador por nombre: la pantalla lo usa para mostrar el puesto REAL de la
+// persona (el # no se reinicia en 1 al buscar). La exportación lo aplica.
+function calcularRanking(aplicarNombre=true){
   const desde=document.getElementById("rank-desde").value;
   const hasta=document.getElementById("rank-hasta").value;
   const turnoFiltro=document.getElementById("rank-turno").value;
   const modFiltro=document.getElementById("rank-modalidad").value;
+  const busq=aplicarNombre?rankingBusqueda():"";
   const tipos=(window.tiposNovedad||[]).filter(t=>t!=="Presente");
   const porPersona={},cortes=compCortes();
   window.novedades.forEach(n=>{
@@ -2010,6 +2015,7 @@ function calcularRanking(){
       const m=modalidadRanking(p);
       if(modFiltro==="__sin__"?m:m!==modFiltro)return;
     }
+    if(busq&&!coincideRankingBusqueda(p,busq))return;
     if(!porPersona[n.personaId]){
       porPersona[n.personaId]={personaId:n.personaId,nombre:p?p.nombre:n.personaId,turno:p?p.turno:"",modalidad:modalidadRanking(p),counts:{},total:0};
     }
@@ -2018,6 +2024,13 @@ function calcularRanking(){
     reg.total++;
   });
   return {tipos,filas:Object.values(porPersona)};
+}
+// Buscador del ranking: todas las palabras en cualquier orden (como en el resto
+// de las pestañas) sobre el nombre, o el DNI.
+function rankingBusqueda(){return (document.getElementById("rank-buscar")?.value||"").trim().toLowerCase();}
+function coincideRankingBusqueda(p,busq){
+  if(!busq)return true;
+  return coincideTexto((p.nombre||"").toLowerCase(),busq)||String(p.dni||"").includes(busq);
 }
 // Modalidad de contratación de la nómina (CLS, PP, PT…). Se normaliza a
 // mayúsculas porque en la nómina hay variantes como "Pt".
@@ -2049,11 +2062,13 @@ function limpiarFiltrosRanking(){
   document.getElementById("rank-hasta").value="";
   document.getElementById("rank-turno").value="";
   document.getElementById("rank-modalidad").value="";
+  const rb=document.getElementById("rank-buscar");if(rb)rb.value="";
   renderRanking();
 }
 function renderRanking(){
   poblarModalidadRanking();
-  const {tipos,filas}=calcularRanking();
+  const {tipos,filas}=calcularRanking(false);
+  const busq=rankingBusqueda();
   const st=ordenEstado("rank");
   // thOrden()/ordenClick() meten "campo" tal cual dentro de un onclick="..."
   // sin escapar (todos los demás usos en el proyecto son literales fijos
@@ -2070,7 +2085,10 @@ function renderRanking(){
   };
   // Sin columna clickeada todavía: default por Total descendente (no el
   // orden "tal cual venía" que usa ordenarLista() por defecto en otras tablas).
-  const finales=st.campo?ordenarLista(filas,"rank",getter):[...filas].sort((a,b)=>b.total-a.total);
+  const ordenadas=st.campo?ordenarLista(filas,"rank",getter):[...filas].sort((a,b)=>b.total-a.total);
+  // Puesto = lugar en el ranking con los demás filtros (sin el buscador).
+  ordenadas.forEach((f,i)=>{f.puesto=i+1;});
+  const finales=busq?ordenadas.filter(f=>coincideRankingBusqueda(personaPorId(f.personaId)||{nombre:f.nombre},busq)):ordenadas;
 
   // Ancho explícito por columna (con piso en px vía minmax) — la cabecera y
   // cada fila usan exactamente el mismo valor, así nunca se desalinean.
@@ -2085,10 +2103,11 @@ function renderRanking(){
     +tipos.map((t,i)=>"<span style=\"text-align:center\">"+thOrden("rank","tipo"+i,t,"renderRanking")+"</span>").join("")
     +"<span style=\"text-align:center\">"+thOrden("rank","total","Total","renderRanking")+"</span>";
 
-  document.getElementById("rank-info").textContent=finales.length+" persona"+(finales.length===1?"":"s")+" con novedades en este rango";
+  document.getElementById("rank-info").textContent=finales.length+" persona"+(finales.length===1?"":"s")+" con novedades en este rango"
+    +(busq?" que coincide"+(finales.length===1?"":"n")+" con la búsqueda (de "+ordenadas.length+")":"");
   document.getElementById("rank-body").innerHTML=finales.length?finales.map((f,i)=>
     "<div class=\"table-row\" style=\"grid-template-columns:"+gridCols+"\">"
-    +"<span style=\"color:#aaa\">"+(i+1)+"</span>"
+    +"<span style=\"color:#aaa\">"+f.puesto+"</span>"
     +"<span style=\"font-weight:600;overflow-wrap:anywhere\">"+esc(f.nombre)+"</span>"
     +badgeTurno(f.turno)
     +tipos.map(t=>"<span style=\"text-align:center\">"+(f.counts[t]||0)+"</span>").join("")
