@@ -259,6 +259,10 @@ document.querySelectorAll('.overlay').forEach(o=>o.addEventListener('click',e=>{
     </select>
   </div>
   <div class="ffield">
+    <label>Infractor</label>
+    <input type="text" id="fInfractor" placeholder="Nombre del infractor…" autocomplete="off" oninput="diferir('aplicarFiltros',350)">
+  </div>
+  <div class="ffield">
     <label>Desde</label>
     <input type="date" id="fDesde" onchange="aplicarFiltros()">
   </div>
@@ -363,7 +367,7 @@ document.querySelectorAll('.overlay').forEach(o=>o.addEventListener('click',e=>{
       <table>
         <thead>
           <tr>
-            <th>ID</th><th>Fecha</th><th>Inspector</th><th>Turno</th>
+            <th>ID</th><th>Fecha</th><th>Inspector</th><th>Infractor</th><th>Turno</th>
             <th>Operativo</th><th>Zona</th><th>Dirección</th>
             <th>Acta Secuestro</th><th>Acta Comprobación</th><th>Barrio</th><th>Precintos</th><th>Foto</th>
           </tr>
@@ -655,6 +659,12 @@ function poblarFiltros() {
   poblarSelectDinamico('fTipoConexion', actas.map(r=>r.tipoConexion), 'Todas');
 }
 
+// Minúsculas y sin tildes, para que "gomez" encuentre "Gómez". Con
+// coincideTexto() las palabras pueden ir en cualquier orden y saltear el
+// nombre del medio ("juan perez" encuentra "PEREZ, JUAN CARLOS").
+function normalizarNombreBusqueda(t) {
+  return String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[,.]/g, ' ');
+}
 function aplicarFiltros() {
   actualizarBadgeFiltros('filtrosBar','filtrosToggleBtn');
   const op        = document.getElementById('fOperativo').value;
@@ -666,6 +676,7 @@ function aplicarFiltros() {
   const turno = document.getElementById('fTurno').value;
   const desde = document.getElementById('fDesde').value;
   const hasta = document.getElementById('fHasta').value;
+  const infractor = normalizarNombreBusqueda(document.getElementById('fInfractor').value);
 
   datosFiltrados = (window.ACTAS||[]).filter(r => {
     if (op && (r.operativo||'').toUpperCase().trim() !== op) return false;
@@ -677,6 +688,7 @@ function aplicarFiltros() {
     if (turno && r.turno !== turno) return false;
     if (desde && r.fecha && r.fecha < desde) return false;
     if (hasta && r.fecha && r.fecha > hasta) return false;
+    if (infractor && !coincideTexto(normalizarNombreBusqueda(r.infractor), infractor)) return false;
     return true;
   });
 
@@ -689,7 +701,7 @@ function aplicarFiltros() {
 
 function limpiarFiltros() {
   ['fOperativo','fTipoActa','fZona','fCategoria','fFoodTruck','fTipoConexion','fTurno'].forEach(id => document.getElementById(id).value = '');
-  ['fDesde','fHasta'].forEach(id => document.getElementById(id).value = '');
+  ['fDesde','fHasta','fInfractor'].forEach(id => document.getElementById(id).value = '');
   aplicarFiltros();
 }
 
@@ -1050,7 +1062,7 @@ function exportarRegistros() {
   const sel = id => { const el=document.getElementById(id); return el&&el.value ? (el.options&&el.selectedIndex>=0?el.options[el.selectedIndex].text:el.value) : ''; };
   const filtros = [['Filtro','Valor'],['Operativo',sel('fOperativo')||'Todos'],['Tipo de acta',sel('fTipoActa')||'Todas'],['Zona',sel('fZona')||'Todas'],['Categoría',sel('fCategoria')||'Todas'],
     ['Food truck',sel('fFoodTruck')||'Todos'],['Tipo de conexión',sel('fTipoConexion')||'Todos'],['Turno',sel('fTurno')||'Todos'],
-    ['Desde',document.getElementById('fDesde').value||'—'],['Hasta',document.getElementById('fHasta').value||'—'],
+    ['Desde',document.getElementById('fDesde').value||'—'],['Hasta',document.getElementById('fHasta').value||'—'],['Infractor',document.getElementById('fInfractor').value||'—'],
     ['Búsqueda',document.getElementById('tblSearch').value||'—'],[],['Actas',datos.length],['Precintos',precs.length],
     ['Descargado',new Date().toLocaleString('es-AR')]];
   const wb = XLSX.utils.book_new();
@@ -1084,6 +1096,7 @@ function renderTabla() {
       <td>${esc(r.id||'–')}</td>
       <td>${fmtFecha(r.fecha)}</td>
       <td>${esc(r.inspector||'–')}</td>
+      <td>${esc(r.infractor||'–')}</td>
       <td>${esc(r.turno||'–')}</td>
       <td>${badgeOp(r.operativo)}</td>
       <td>${esc(r.zona||'–')}</td>
