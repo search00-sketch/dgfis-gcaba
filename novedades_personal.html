@@ -1440,6 +1440,8 @@ function renderLicRrhh(){
   const porCuil={}; for(const p of (window.nomina||[])) if(p.cuil) porCuil[String(p.cuil)]=p;
   const porPersona={}; for(const n of (window.novedades||[])) (porPersona[n.personaId]=porPersona[n.personaId]||[]).push(n);
   const fmt=(d)=>d?String(d).slice(8,10)+"/"+String(d).slice(5,7)+"/"+String(d).slice(0,4):"";
+  // RRHH guarda la fecha de publicación como fecha de Firestore (Timestamp) o como texto ISO.
+  const pub=v.actualizado&&typeof v.actualizado.toDate==="function"?v.actualizado.toDate().toISOString():String(v.actualizado||"");
   const COL={VALIDADA:"#2e7d32",PENDIENTE:"#b26a00",OBSERVADA:"#8a5a00",RECHAZADA:"#b3261e"};
   let filas=v.licencias.map(l=>{
     const p=porCuil[String(l.cuil)];
@@ -1450,7 +1452,7 @@ function renderLicRrhh(){
   });
   filas=filas.filter(f=>(!q||f.nombre.toUpperCase().includes(q))&&(!ft||f.l.tipo===ft)&&(!fe||f.l.est===fe)&&(!fa||String(f.l.inicio||"").startsWith(fa))&&(!fc||(fc==="no"?!f.delPortal.length:f.delPortal.length)));
   const faltan=filas.filter(f=>!f.delPortal.length).length;
-  document.getElementById("lr-estado").textContent="Fuente: RRHH (Base DGFIS) · publicado "+fmt(String(v.actualizado||"").slice(0,10))+" · "+filas.length+" licencias"+(filas.length?" · "+faltan+" no están en el portal":"")+". Solo lectura: las licencias se cargan y validan en RRHH.";
+  document.getElementById("lr-estado").textContent="Fuente: RRHH (Base DGFIS) · publicado "+fmt(pub.slice(0,10))+" · "+filas.length+" licencias"+(filas.length?" · "+faltan+" no están en el portal":"")+". Solo lectura: las licencias se cargan y validan en RRHH.";
   document.getElementById("lr-filas").innerHTML=filas.slice(0,1000).map(f=>'<tr style="border-bottom:1px solid #eef">'
     +'<td style="padding:5px 6px">'+esc(f.nombre)+'</td><td>'+esc(f.l.tipo||"")+'</td><td>'+fmt(f.l.inicio)+'</td><td>'+fmt(f.l.fin)+'</td>'
     +'<td>'+(f.l.dias!=null?esc(String(f.l.dias)):"")+'</td><td>'+(f.l.m?esc(String(f.l.m)):"")+'</td>'
