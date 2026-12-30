@@ -63,14 +63,14 @@
     if (typeof opciones.alActualizar === "function") opciones.alActualizar();
   }
 
-  // Espera la sesión de RRHH (se abre sola al entrar al portal) y la nómina, y trae la vista una vez.
+  // Espera la sesión de RRHH (se abre sola al entrar al portal) y la nómina, y trae la vista una vez. Sin límite de tiempo:
+  // la persona puede abrir la página y entrar recién después (antes se dejaba de esperar a los 2 minutos y no aparecían
+  // las licencias de RRHH hasta recargar). La verificación es local y barata.
   function iniciar(opc) {
     opciones = opc || {};
-    let intentos = 0;
     const t = setInterval(async () => {
-      intentos++;
       const listo = window.RrhhEnvio && window.RrhhEnvio.conectado && window.RrhhEnvio.conectado() && (window.nomina || []).length;
-      if (!listo) { if (intentos > 60) clearInterval(t); return; }
+      if (!listo) return;
       clearInterval(t);
       if (vista) { armar(); return; }
       try {
