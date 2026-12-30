@@ -479,6 +479,18 @@
           <div class="form-field"><label class="fl">Días</label><input type="number" min="0.5" step="0.5" class="form-input" id="mn-comp-dias" placeholder="Ej: 1"></div>
         </div>
       </div>
+      <!-- Licencia médica / ordinaria: van a RRHH (Base DGFIS) para validar; los mismos datos que pide el Forms de RRHH. -->
+      <div id="mn-rrhh-lic" style="display:none;margin-bottom:12px">
+        <div class="form-row">
+          <div class="form-field" id="mn-rrhh-cert-wrap"><label class="fl">¿Presenta certificado?</label>
+            <select class="form-input" id="mn-rrhh-cert"><option value="">— Elegí —</option><option>SI</option><option>NO</option><option>NO NECESITA</option></select></div>
+          <div class="form-field"><label class="fl">¿Se carga en MIA?</label>
+            <select class="form-input" id="mn-rrhh-mia"><option value="">— Elegí —</option><option>SI</option><option>NO</option><option>NO NECESITA</option></select></div>
+          <div class="form-field" id="mn-rrhh-periodo-wrap"><label class="fl">Período (año)</label>
+            <input type="number" min="2000" max="2100" step="1" class="form-input" id="mn-rrhh-periodo"></div>
+        </div>
+        <div class="nov-info" style="margin-top:6px">🗂 Se envía a RRHH (Base DGFIS) para validar. Si RRHH ya tiene una licencia en esas fechas, no se carga de nuevo. El certificado lo pide RRHH.</div>
+      </div>
       <div id="mn-min-wrap" style="display:none;margin-bottom:12px">
         <label class="fl">Minutos de demora</label>
         <input type="number" min="1" max="600" step="1" class="form-input" id="mn-minutos" placeholder="Ej: 20">
@@ -785,6 +797,7 @@ function renderNovedades(){
         +(p.rol?"<span style=\"font-size:11px;color:#666\">"+esc(p.rol)+"</span>":"")
         +badgeNov(n.tipo)
         +(n.estadoLic?badgeEstadoLic(n.estadoLic):"")
+        +(estadoRrhhDe(n)?"<span style=\"font-size:11px;color:#2563a8;font-weight:600\" title=\"Estado en RRHH (Base DGFIS)\">🗂 RRHH: "+esc(estadoRrhhDe(n))+"</span>":"")
         +(extra?"<span style=\"font-size:12px;color:#555\">"+esc(extra)+"</span>":"")
         +(n.detalle?"<span style=\"font-size:12px;color:#555\">"+esc(n.detalle)+"</span>":"")
         +"<span style=\"margin-left:auto;display:flex;gap:8px\">"
@@ -1290,14 +1303,13 @@ const TIPO_ICONS={"Licencia":"📋","Licencia Médica":"🏥","Licencia Ordinari
 let _novPersonaId=null,_novTipo=null,_editNovId=null,_novPendiente=null;
 
 function renderTiposGrid(tipoSel){
-  // Al editar una licencia médica/ordinaria vieja se sigue mostrando su tipo; para cargar nuevas, no.
-  const tiposForm=(window.tiposNovedad||[]).filter(t=>!esTipoDeRrhh(t)||t===tipoSel);
+  const tiposForm=(window.tiposNovedad||[]);
   document.getElementById("mn-tipos-grid").innerHTML=tiposForm.map((t,i)=>{
     const esLast=i===(tiposForm.length-1)&&tiposForm.length%2!==0;
     const sel=t===tipoSel?" sel":"";
     return "<button class=\"tipo-btn"+sel+"\" onclick=\"selTipo(this,\'"+escJsAttr(t)+"\')\" style=\""+(esLast?"grid-column:1/-1":"")+"\">"+(TIPO_ICONS[t]||"📌")+" "+esc(t)+"</button>";
   }).join("")
-  +"<div class=\"nov-info\" style=\"grid-column:1/-1;margin-top:4px\">🗂 Licencia médica y ordinaria se cargan en RRHH (Base DGFIS) y acá se ven desde ahí.</div>";
+  ;
 }
 function mostrarVistaForm(){
   document.getElementById("mn-form-body").style.display="";
@@ -1319,6 +1331,7 @@ function abrirModalNovedad(pid){
   document.getElementById("mn-comp-hasta").value="";
   document.getElementById("mn-comp-dias").value="1";
   document.getElementById("mn-minutos").value="";document.getElementById("mn-min-wrap").style.display="none";
+  mostrarCamposRrhhLic(null,{});
   selCompMov("otorgado");
   renderTiposGrid(null);
   const input=document.getElementById("mn-persona-input");
@@ -1350,6 +1363,7 @@ function editarNovedad(id){
   document.getElementById("mn-comp-dias").value=esComp?compDiasDe(n):"1";
   selCompMov(esComp?compMovimientoDe(n):"otorgado");
   document.getElementById("mn-minutos").value=n.minutos||"";document.getElementById("mn-min-wrap").style.display=n.tipo.toLowerCase()==="llegada tarde"?"":"none";
+  mostrarCamposRrhhLic(n.tipo,n);
   renderTiposGrid(n.tipo);
   const p=window.nomina.find(x=>x.id===n.personaId);
   document.getElementById("mn-persona-input").style.display="none";
@@ -1384,6 +1398,7 @@ function selTipo(btn,tipo){
   document.getElementById("mn-lic-estado-label").textContent=esComp?"Estado":"Estado de la licencia";
   document.getElementById("mn-comp-campos").style.display=esComp?"":"none";
   document.getElementById("mn-min-wrap").style.display=tipo.toLowerCase()==="llegada tarde"?"":"none";
+  mostrarCamposRrhhLic(tipo,{});
   actualizarLabelFecha();
   // Un compensatorio cargado a mano ya está decidido casi siempre: se
   // propone "Aprobada" (se puede cambiar a Pendiente si falta el OK).
@@ -1422,8 +1437,8 @@ function textoMovComp(n){
 const AREA_RRHH="VENTA ILEGAL";
 // Las cargas de esta página se registran como de VENTA ILEGAL por la página, no por la cuenta (ver reglas de Base DGFIS).
 const PORTAL_RRHH="dgfis-gcaba";
-// Licencia médica y ordinaria: la fuente es RRHH. El portal ya no las carga (formulario, carga diaria, importación) y las muestra
-// desde RRHH en el día. Las que ya estaban cargadas en el portal quedan como historial y se pueden seguir editando.
+// Licencia médica y ordinaria: la fuente es RRHH. Se cargan desde «+ Cargar novedad» y se envían a RRHH para validar (salvo que
+// RRHH ya tenga una licencia de esa persona en esas fechas); no se cargan desde la carga diaria ni desde la importación.
 const TIPOS_DE_RRHH=["Licencia Médica","Licencia Ordinaria"];
 function esTipoDeRrhh(t){return TIPOS_DE_RRHH.includes(t);}
 // Las licencias activas de RRHH entran en el día (ver rrhh-licencias.js); _licRrhh es la misma vista que usa la pestaña.
@@ -1491,6 +1506,49 @@ function renderLicRrhh(){
     +'<td>'+(f.delPortal.length?esc([...new Set(f.delPortal.map(n=>n.tipo))].join(", ")):'<span style="color:#b26a00">— no está</span>')+'</td></tr>').join("")
     +(filas.length>1000?'<tr><td colspan="8" style="padding:6px;color:#777">Se muestran las primeras 1000: usá los filtros.</td></tr>':"");
 }
+// Campos que pide RRHH para licencia médica (certificado + MIA) y ordinaria (período + MIA).
+function mostrarCamposRrhhLic(tipo,n){
+  const es=!!tipo&&esTipoDeRrhh(tipo), medica=tipo==="Licencia Médica";
+  document.getElementById("mn-rrhh-lic").style.display=es?"":"none";
+  document.getElementById("mn-rrhh-cert-wrap").style.display=medica?"":"none";
+  document.getElementById("mn-rrhh-periodo-wrap").style.display=es&&!medica?"":"none";
+  document.getElementById("mn-rrhh-cert").value=n.certificado||"";
+  document.getElementById("mn-rrhh-mia").value=n.cargaMia||"";
+  document.getElementById("mn-rrhh-periodo").value=n.periodo||(es&&!medica?String(new Date().getFullYear()):"");
+}
+// Licencia de RRHH de esa persona que se superpone con [ini, fin] (activa: validada, pendiente u observada), o null.
+function licenciaEnRrhh(personaId,ini,fin){
+  const v=window.RrhhLicencias&&window.RrhhLicencias.vista(), p=window.nomina.find(x=>x.id===personaId);
+  if(!v||!p||!p.cuil) return null;
+  return (v.licencias||[]).find(l=>String(l.cuil)===String(p.cuil)&&/^LICENCIA/.test(l.tipo||"")&&l.est!=="RECHAZADA"&&l.inicio<=fin&&(l.fin||l.inicio)>=ini)||null;
+}
+// Valida los datos de RRHH y, si es nueva, que se pueda enviar y que RRHH no la tenga ya. Devuelve un texto de error o "".
+function datosRrhhLic(nov,esNueva){
+  const medica=nov.tipo==="Licencia Médica";
+  const cert=document.getElementById("mn-rrhh-cert").value, mia=document.getElementById("mn-rrhh-mia").value, per=parseInt(document.getElementById("mn-rrhh-periodo").value,10);
+  // Al editar una licencia ya cargada (no se reenvía a RRHH) los datos de RRHH son opcionales: se guardan si están.
+  if(!esNueva){ if(medica&&cert) nov.certificado=cert; if(mia) nov.cargaMia=mia; if(!medica&&per>=2000&&per<=2100) nov.periodo=per; return ""; }
+  if(medica&&!cert) return "Indicá si presenta certificado (SI, NO o NO NECESITA).";
+  if(!mia) return "Indicá si se carga en MIA (SI, NO o NO NECESITA).";
+  if(!medica&&!(per>=2000&&per<=2100)) return "Indicá el período (año) de la licencia ordinaria.";
+  if(medica) nov.certificado=cert;
+  nov.cargaMia=mia;
+  if(!medica) nov.periodo=per;
+  if(!window.RrhhEnvio||!window.RrhhEnvio.puedeCargar||!window.RrhhEnvio.puedeCargar(AREA_RRHH,PORTAL_RRHH))
+    return "Para cargar licencias tenés que estar conectado a RRHH con una cuenta habilitada (panel de arriba): se envían a RRHH para validar.";
+  if(!(window.RrhhLicencias&&window.RrhhLicencias.vista())) return "Todavía se están trayendo las licencias de RRHH: probá de nuevo en unos segundos.";
+  const ya=licenciaEnRrhh(nov.personaId,nov.licIni,nov.licFin);
+  const fmt=(d)=>d?d.slice(8,10)+"/"+d.slice(5,7)+"/"+d.slice(0,4):"";
+  if(ya) return "Ya está cargada en RRHH: "+ya.tipo+" del "+fmt(ya.inicio)+" al "+fmt(ya.fin||ya.inicio)+" ("+ya.est+"). No se carga de nuevo.";
+  return "";
+}
+// Estado que tiene en RRHH una licencia cargada en el portal (para mostrarlo al lado), o "".
+function estadoRrhhDe(n){
+  if(!n||n.origenRrhh||!n.licIni||!esTipoDeRrhh(n.tipo)) return "";
+  const l=licenciaEnRrhh(n.personaId,n.licIni,n.licFin||n.licIni);
+  return l?l.est:"";
+}
+
 // Carga diaria → RRHH: llegadas tarde (con minutos) y compensatorios. Solo las novedades NUEVAS (volver a guardar el día no
 // reenvía). Un compensatorio marcado en la carga diaria es un franco ya tomado ese día: se envía como el «Tomado» aprobado.
 async function enviarCargaDiariaARrhh(regs){
@@ -1510,13 +1568,13 @@ async function enviarCargaDiariaARrhh(regs){
 async function enviarARrhh(nov,esNueva){
   if(!window.RrhhEnvio) return null;
   const t=(nov.tipo||"").toLowerCase();
-  if(t!=="llegada tarde"&&t!=="compensatorio") return null;
+  if(t!=="llegada tarde"&&t!=="compensatorio"&&!esTipoDeRrhh(nov.tipo)) return null;
   // Envía quien está conectado con una cuenta vinculada a este portal (o con rol área de la gerencia); para el resto, ningún aviso.
   if(!window.RrhhEnvio.puedeCargar||!window.RrhhEnvio.puedeCargar(AREA_RRHH,PORTAL_RRHH)) return null;
   if(!esNueva) return "no se reenvía al editar";
   if(t==="compensatorio"&&nov.compMovimiento==="descontado"&&nov.estadoLic!=="Aprobada") return "el compensatorio no está aprobado: no se envía";
   const p=window.nomina.find(x=>x.id===nov.personaId)||{};
-  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH});
+  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH,sinAdjunto:true});
   return r.mensaje;
 }
 function revisarNovedad(){
@@ -1550,6 +1608,7 @@ function revisarNovedad(){
     }
   }
   if(_novTipo.toLowerCase()==="llegada tarde"){const m=parseInt(document.getElementById("mn-minutos").value,10);if(!(m>0)){alert("Indicá los minutos de demora.");return;}nov.minutos=m;}
+  if(esTipoDeRrhh(_novTipo)){ const err=datosRrhhLic(nov,!_editNovId); if(err){alert(err);return;} }
   const original=_editNovId?window.novedades.find(x=>x.id===_editNovId):null;
   if(original&&original._chunk!==undefined) nov._chunk=original._chunk;
   conAuditoria(nov,original);
@@ -1570,6 +1629,9 @@ function renderConfirmNovedad(nov){
   if(nov.estadoLic) filas.push(["Estado",badgeEstadoLic(nov.estadoLic)]);
   if(esCompensatorio(nov.tipo)) filas.push(["Movimiento",esc(textoMovComp(nov))]);
   if(nov.minutos) filas.push(["Minutos de demora",esc(String(nov.minutos))]);
+  if(nov.certificado) filas.push(["¿Presenta certificado?",esc(nov.certificado)]);
+  if(nov.cargaMia) filas.push(["¿Se carga en MIA?",esc(nov.cargaMia)]);
+  if(nov.periodo) filas.push(["Período",esc(String(nov.periodo))]);
   filas.push(["Detalle",nov.detalle?esc(nov.detalle):"—"]);
   document.getElementById("mn-confirm-ficha").innerHTML=filas.map(([k,v])=>
     "<div class=\"ficha-item\"><div class=\"ficha-key\">"+k+"</div><div class=\"ficha-val\">"+v+"</div></div>"
