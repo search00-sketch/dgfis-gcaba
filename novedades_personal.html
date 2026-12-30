@@ -864,7 +864,8 @@ function renderCargaDiaria(){
         +"<option value=\"\""+(pendiente?" selected":"")+">— Sin cargar —</option>"
         +tipos.map(t=>"<option value=\""+esc(t)+"\""+(t===valorActual?" selected":"")+">"+esc(t)+"</option>").join("")
         +"</select>"
-        +"<input type=\"text\" class=\"ctrl carga-obs\" placeholder=\"Observación (opcional)\" style=\"display:none;margin-top:2px;width:100%;font-size:11px;padding:2px 6px\">";
+        +"<input type=\"text\" class=\"ctrl carga-obs\" placeholder=\"Observación (opcional)\" style=\"display:none;margin-top:2px;width:100%;font-size:11px;padding:2px 6px\">"
+        +"<input type=\"number\" min=\"1\" max=\"600\" step=\"1\" class=\"ctrl carga-min\" placeholder=\"Minutos de demora\" style=\"display:none;margin-top:2px;width:100%;font-size:11px;padding:2px 6px\">";
     } else {
       const extra=existente.licIni?" ("+fmtDate(existente.licIni)+" al "+fmtDate(existente.licFin)+")":"";
       estadoHtml=badgeNov(existente.tipo)+(extra?"<span style=\"font-size:11px;color:#888;margin-left:6px\">"+esc(extra)+"</span>":"")
@@ -892,6 +893,8 @@ function onCargaEstadoChange(sel){
   if(sel.value===""){ sel.style.borderColor="#e74c3c"; sel.style.background="#fff5f5"; }
   else { sel.style.borderColor=""; sel.style.background=""; }
   const obs=sel.parentElement.querySelector(".carga-obs");
+  const min=sel.parentElement.querySelector(".carga-min");
+  if(min){ const esTarde=sel.value.toLowerCase()==="llegada tarde"; min.style.display=esTarde?"block":"none"; if(!esTarde) min.value=""; }
   if(!obs) return;
   if(sel.value==="Presente"||sel.value===""){ obs.style.display="none"; obs.value=""; }
   else { obs.style.display="block"; }
@@ -929,6 +932,14 @@ async function guardarCargaDiaria(){
   const seleccionados=selects.filter(sel=>sel.value!=="");
   const sinCargar=selects.length-seleccionados.length;
   if(!seleccionados.length){toast("Nadie tiene un estado elegido todavía.");return;}
+  // Llegada tarde: los minutos son obligatorios (RRHH los suma por agente), igual que en «+ Cargar novedad».
+  const sinMinutos=seleccionados.filter(sel=>sel.value.toLowerCase()==="llegada tarde"&&!(parseInt((sel.parentElement.querySelector(".carga-min")||{}).value,10)>0));
+  if(sinMinutos.length){
+    sinMinutos.forEach(sel=>{const m=sel.parentElement.querySelector(".carga-min"); if(m){m.style.display="block";m.style.borderColor="#e74c3c";}});
+    toast("Indicá los minutos de demora de "+sinMinutos.length+" llegada"+(sinMinutos.length>1?"s":"")+" tarde.",4000);
+    return;
+  }
+  const nuevos=new Set();
   const registros=seleccionados.map(sel=>{
     const obs=sel.parentElement.querySelector(".carga-obs");
     const id=sel.dataset.pid+"_"+fecha;
@@ -942,6 +953,8 @@ async function guardarCargaDiaria(){
     };
     // Compensatorio marcado como estado del día = ese día se lo tomó.
     if(esCompensatorio(r.tipo)){r.compMovimiento="descontado";r.compDias=1;}
+    if(r.tipo.toLowerCase()==="llegada tarde"){ const m=parseInt((sel.parentElement.querySelector(".carga-min")||{}).value,10); if(m>0) r.minutos=m; }
+    if(!original) nuevos.add(id);
     return conAuditoria(r,original);
   });
   toast("Guardando…");
@@ -954,7 +967,8 @@ async function guardarCargaDiaria(){
     renderCargaDiaria();
     renderNovedades();
     renderHistorial();
-    toast("✅ Carga diaria guardada: "+registros.length+" personas — "+fmtDate(fecha)+(sinCargar?" · "+sinCargar+" quedaron sin cargar":""));
+    const rrhh=await enviarCargaDiariaARrhh(registros.filter(r=>nuevos.has(r.id)));
+    toast("✅ Carga diaria guardada: "+registros.length+" personas — "+fmtDate(fecha)+(sinCargar?" · "+sinCargar+" quedaron sin cargar":"")+(rrhh?" · RRHH: "+rrhh:""),rrhh?6000:2400);
   }catch(e){
     toast("❌ Error al guardar: "+e.message,4000);
     console.error(e);
@@ -1476,6 +1490,22 @@ function renderLicRrhh(){
     +'<td style="color:'+(COL[f.l.est]||"#555")+';font-weight:600" title="'+esc(f.l.motivo||"")+'">'+esc(f.l.est||"")+'</td>'
     +'<td>'+(f.delPortal.length?esc([...new Set(f.delPortal.map(n=>n.tipo))].join(", ")):'<span style="color:#b26a00">— no está</span>')+'</td></tr>').join("")
     +(filas.length>1000?'<tr><td colspan="8" style="padding:6px;color:#777">Se muestran las primeras 1000: usá los filtros.</td></tr>':"");
+}
+// Carga diaria → RRHH: llegadas tarde (con minutos) y compensatorios. Solo las novedades NUEVAS (volver a guardar el día no
+// reenvía). Un compensatorio marcado en la carga diaria es un franco ya tomado ese día: se envía como el «Tomado» aprobado.
+async function enviarCargaDiariaARrhh(regs){
+  if(!window.RrhhEnvio||!window.RrhhEnvio.puedeCargar||!window.RrhhEnvio.puedeCargar(AREA_RRHH,PORTAL_RRHH)) return null;
+  const aEnviar=regs.filter(r=>{const t=(r.tipo||"").toLowerCase(); return t==="llegada tarde"||t==="compensatorio";});
+  if(!aEnviar.length) return null;
+  let ok=0; const errores=[];
+  for(const r of aEnviar){
+    const p=window.nomina.find(x=>x.id===r.personaId)||{};
+    const nov=esCompensatorio(r.tipo)?{...r,compMovimiento:"descontado",estadoLic:"Aprobada"}:r;
+    const res=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH});
+    if(res.estado==="ENVIADA") ok++; else if(res.estado!=="NO_APLICA"&&res.estado!=="OMITIDA") errores.push((p.nombre||"?")+": "+res.mensaje);
+  }
+  if(errores.length) console.warn("Carga diaria → RRHH, no enviadas:", errores);
+  return ok+" enviada"+(ok===1?"":"s")+(errores.length?" · "+errores.length+" con error ("+errores.slice(0,2).join(" · ")+(errores.length>2?"…":"")+")":"");
 }
 async function enviarARrhh(nov,esNueva){
   if(!window.RrhhEnvio) return null;
