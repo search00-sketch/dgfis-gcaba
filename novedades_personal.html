@@ -136,6 +136,11 @@
   <button class="sync-refresh" onclick="forzarRecarga()">⟳ Actualizar</button>
 </div>
 
+<!-- Conexión con RRHH (Base DGFIS): solo la ve quien puede editar novedades (ver _onLogin). -->
+<div id="rrhh-zona" style="display:none">
+<div id="rrhh-conexion" style="max-width:1100px;margin:0 auto"></div>
+<div id="rrhh-nomina" style="max-width:1100px;margin:0 auto"></div>
+</div>
 <div class="layout-row">
 <div class="tabs">
   <button class="tab active" onclick="window.cambiarTab('novedades',this)">📋 Novedades del día</button>
@@ -143,12 +148,30 @@
   <button class="tab" onclick="window.cambiarTab('historial',this)">📅 Historial</button>
   <button class="tab" onclick="window.cambiarTab('compensatorios',this)">⚖️ Compensatorios</button>
   <button class="tab" onclick="window.cambiarTab('ranking',this)">🏆 Ranking</button>
+  <button class="tab" onclick="window.cambiarTab('licrrhh',this);cargarLicRrhh()">🗂 Licencias RRHH</button>
   <button class="tab" id="tabCargaNomina" style="display:none" onclick="window.cambiarTab('carga',this)">📥 Cargar Nómina</button>
   <button class="tab" id="tabImportAsistencia" style="display:none" onclick="window.cambiarTab('asistencia',this)">📊 Importar Asistencia</button>
   <button class="tab" id="tabTiposNovedad" style="display:none" onclick="window.cambiarTab('tiposnovedad',this)">⚙ Tipos de novedad</button>
 </div>
 
 <div class="content">
+
+<!-- PANEL LICENCIAS RRHH: lo que tiene RRHH (Base DGFIS), que es la fuente de verdad de las licencias. Solo lectura. -->
+<div class="panel" id="panel-licrrhh">
+  <div class="nov-info" id="lr-estado" style="margin-bottom:10px">Cargando licencias de RRHH…</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <input type="text" class="form-input" id="lr-buscar" placeholder="🔍 Buscar nombre…" style="flex:1;min-width:180px" oninput="renderLicRrhh()">
+    <select class="form-input" id="lr-tipo" onchange="renderLicRrhh()" style="width:auto"><option value="">Todos los tipos</option></select>
+    <select class="form-input" id="lr-est" onchange="renderLicRrhh()" style="width:auto"><option value="">Todos los estados</option><option>VALIDADA</option><option>PENDIENTE</option><option>OBSERVADA</option><option>RECHAZADA</option></select>
+    <select class="form-input" id="lr-anio" onchange="renderLicRrhh()" style="width:auto"></select>
+    <select class="form-input" id="lr-cmp" onchange="renderLicRrhh()" style="width:auto"><option value="">Todas</option><option value="no">Solo las que el portal no tiene</option><option value="si">Solo las que el portal también tiene</option></select>
+    <button class="btn" type="button" onclick="cargarLicRrhh(true)">⟳ Actualizar</button>
+  </div>
+  <div style="overflow:auto"><table class="tabla" style="width:100%;border-collapse:collapse;font-size:13px">
+    <thead><tr style="text-align:left;border-bottom:1px solid #ccd"><th style="padding:6px">Agente</th><th>Tipo (RRHH)</th><th>Desde</th><th>Hasta</th><th>Días</th><th>Min.</th><th>Estado</th><th>En el portal</th></tr></thead>
+    <tbody id="lr-filas"></tbody>
+  </table></div>
+</div>
 
 <!-- PANEL NOVEDADES -->
 <div class="panel active" id="panel-novedades">
@@ -456,6 +479,11 @@
           <div class="form-field"><label class="fl">Días</label><input type="number" min="0.5" step="0.5" class="form-input" id="mn-comp-dias" placeholder="Ej: 1"></div>
         </div>
       </div>
+      <div id="mn-min-wrap" style="display:none;margin-bottom:12px">
+        <label class="fl">Minutos de demora</label>
+        <input type="number" min="1" max="600" step="1" class="form-input" id="mn-minutos" placeholder="Ej: 20">
+        <div class="nov-info" style="margin-top:6px">⏱️ RRHH suma estos minutos por agente (mes y año).</div>
+      </div>
       <div id="mn-lic-estado" style="display:none;margin-bottom:12px">
         <label class="fl" id="mn-lic-estado-label">Estado de la licencia</label>
         <select class="form-input" id="mn-lic-estado-sel">
@@ -542,9 +570,12 @@
 </div>
 
 <script>window.MODULO_ID='novedades';</script>
-<script src="personal-auth.js?v=9"></script>
-<script src="personal-dominio.js?v=13"></script>
+<script src="personal-auth.js?v=10"></script>
+<script src="personal-dominio.js?v=15"></script>
+<script src="rrhh-licencias.js?v=2"></script>
 <script src="personal-datos.js?v=7"></script>
+<script src="https://base-dgfis.web.app/modulo/v1/mapeo-portales.js"></script>
+<script type="module" src="https://base-dgfis.web.app/modulo/v1/rrhh-envio.js"></script>
 
 <script type="module">
 
@@ -646,6 +677,8 @@ window._onLogin = function(lu){
     document.getElementById("tabTiposNovedad").style.display="";
   }
   if(typeof puedeEditar==="function"&&puedeEditar()) document.getElementById("comp-import-box").style.display="";
+  // RRHH: el panel de conexión y la nómina, solo para quien carga novedades.
+  document.getElementById("rrhh-zona").style.display=(typeof puedeEditar==="function"&&puedeEditar())?"":"none";
 };
 
 // ============================================================
@@ -755,8 +788,10 @@ function renderNovedades(){
         +(extra?"<span style=\"font-size:12px;color:#555\">"+esc(extra)+"</span>":"")
         +(n.detalle?"<span style=\"font-size:12px;color:#555\">"+esc(n.detalle)+"</span>":"")
         +"<span style=\"margin-left:auto;display:flex;gap:8px\">"
-        +"<button onclick=\"editarNovedad(\'"+n.id+"\')\" style=\"background:none;border:none;color:#2563a8;font-size:14px;cursor:pointer\">✏️</button>"
-        +"<button onclick=\"borrarNovedad(\'"+n.id+"\')\" style=\"background:none;border:none;color:#c0392b;font-size:14px;cursor:pointer\">✕</button>"
+        +(n.origenRrhh
+          ?"<span style=\"font-size:12px;color:#2563a8\" title=\"Viene de RRHH (Base DGFIS): se gestiona allá\">🗂 RRHH</span>"
+          :"<button onclick=\"editarNovedad(\'"+n.id+"\')\" style=\"background:none;border:none;color:#2563a8;font-size:14px;cursor:pointer\">✏️</button>"
+           +"<button onclick=\"borrarNovedad(\'"+n.id+"\')\" style=\"background:none;border:none;color:#c0392b;font-size:14px;cursor:pointer\">✕</button>")
         +"</span>"
         +"</div>";
     }).join("")
@@ -807,7 +842,7 @@ function renderCargaDiaria(){
     +thOrden("carga","zona","Zona asignada","renderCargaDiaria")
     +"<span>Estado del día</span>";
 
-  const tipos=["Presente",...(window.tiposNovedad||[]).filter(t=>t!=="Presente")];
+  const tipos=["Presente",...(window.tiposNovedad||[]).filter(t=>t!=="Presente"&&!esTipoDeRrhh(t))];
   let sinCargar=0, conExcepcion=0;
 
   document.getElementById("carga-body").innerHTML=activos.map(p=>{
@@ -834,7 +869,9 @@ function renderCargaDiaria(){
       const extra=existente.licIni?" ("+fmtDate(existente.licIni)+" al "+fmtDate(existente.licFin)+")":"";
       estadoHtml=badgeNov(existente.tipo)+(extra?"<span style=\"font-size:11px;color:#888;margin-left:6px\">"+esc(extra)+"</span>":"")
         +(existente.detalle?"<div style=\"font-size:11px;color:#888;margin-top:2px\">"+esc(existente.detalle)+"</div>":"")
-        +"<span style=\"font-size:10px;color:#aaa;margin-left:6px\" title=\"Ya tiene un registro para este día — editalo desde Historial o abajo en Novedades activas\">🔒</span>";
+        +(existente.origenRrhh
+          ?"<span style=\"font-size:10px;color:#2563a8;margin-left:6px\" title=\"Licencia registrada en RRHH (Base DGFIS): se gestiona allá\">🗂 RRHH</span>"
+          :"<span style=\"font-size:10px;color:#aaa;margin-left:6px\" title=\"Ya tiene un registro para este día — editalo desde Historial o abajo en Novedades activas\">🔒</span>");
     }
 
     const zona=dist[p.id]||(esOficina(p)?ZONA_OFICINA:"");
@@ -1033,6 +1070,7 @@ function renderHistorial(){
 }
 
 async function borrarNovedad(id){
+  if(String(id).startsWith("rrhh-")){toast("🗂 Esa licencia viene de RRHH: se anula en Base DGFIS.");return;}
   if(!puedeEditar()){toast("🔒 Sólo lectura: no tenés permiso para editar este módulo.");return;}
   if(!confirm("¿Eliminar esta novedad?"))return;
   const n=window.novedades.find(x=>x.id===id);
@@ -1238,11 +1276,14 @@ const TIPO_ICONS={"Licencia":"📋","Licencia Médica":"🏥","Licencia Ordinari
 let _novPersonaId=null,_novTipo=null,_editNovId=null,_novPendiente=null;
 
 function renderTiposGrid(tipoSel){
-  document.getElementById("mn-tipos-grid").innerHTML=(window.tiposNovedad||[]).map((t,i)=>{
-    const esLast=i===(window.tiposNovedad.length-1)&&window.tiposNovedad.length%2!==0;
+  // Al editar una licencia médica/ordinaria vieja se sigue mostrando su tipo; para cargar nuevas, no.
+  const tiposForm=(window.tiposNovedad||[]).filter(t=>!esTipoDeRrhh(t)||t===tipoSel);
+  document.getElementById("mn-tipos-grid").innerHTML=tiposForm.map((t,i)=>{
+    const esLast=i===(tiposForm.length-1)&&tiposForm.length%2!==0;
     const sel=t===tipoSel?" sel":"";
     return "<button class=\"tipo-btn"+sel+"\" onclick=\"selTipo(this,\'"+escJsAttr(t)+"\')\" style=\""+(esLast?"grid-column:1/-1":"")+"\">"+(TIPO_ICONS[t]||"📌")+" "+esc(t)+"</button>";
-  }).join("");
+  }).join("")
+  +"<div class=\"nov-info\" style=\"grid-column:1/-1;margin-top:4px\">🗂 Licencia médica y ordinaria se cargan en RRHH (Base DGFIS) y acá se ven desde ahí.</div>";
 }
 function mostrarVistaForm(){
   document.getElementById("mn-form-body").style.display="";
@@ -1263,6 +1304,7 @@ function abrirModalNovedad(pid){
   document.getElementById("mn-comp-campos").style.display="none";
   document.getElementById("mn-comp-hasta").value="";
   document.getElementById("mn-comp-dias").value="1";
+  document.getElementById("mn-minutos").value="";document.getElementById("mn-min-wrap").style.display="none";
   selCompMov("otorgado");
   renderTiposGrid(null);
   const input=document.getElementById("mn-persona-input");
@@ -1274,6 +1316,7 @@ function abrirModalNovedad(pid){
   document.getElementById("modal-novedad-overlay").classList.add("open");
 }
 function editarNovedad(id){
+  if(String(id).startsWith("rrhh-")){toast("🗂 Esa licencia viene de RRHH: se edita en Base DGFIS.");return;}
   const n=window.novedades.find(x=>x.id===id);
   if(!n)return;
   _editNovId=id;_novPersonaId=n.personaId;_novTipo=n.tipo;_novPendiente=null;
@@ -1292,6 +1335,7 @@ function editarNovedad(id){
   document.getElementById("mn-comp-hasta").value=(esComp&&n.licFin&&n.licFin!==n.fecha)?n.licFin:"";
   document.getElementById("mn-comp-dias").value=esComp?compDiasDe(n):"1";
   selCompMov(esComp?compMovimientoDe(n):"otorgado");
+  document.getElementById("mn-minutos").value=n.minutos||"";document.getElementById("mn-min-wrap").style.display=n.tipo.toLowerCase()==="llegada tarde"?"":"none";
   renderTiposGrid(n.tipo);
   const p=window.nomina.find(x=>x.id===n.personaId);
   document.getElementById("mn-persona-input").style.display="none";
@@ -1325,6 +1369,7 @@ function selTipo(btn,tipo){
   document.getElementById("mn-lic-estado").style.display=(esLic||esComp)?"":"none";
   document.getElementById("mn-lic-estado-label").textContent=esComp?"Estado":"Estado de la licencia";
   document.getElementById("mn-comp-campos").style.display=esComp?"":"none";
+  document.getElementById("mn-min-wrap").style.display=tipo.toLowerCase()==="llegada tarde"?"":"none";
   actualizarLabelFecha();
   // Un compensatorio cargado a mano ya está decidido casi siempre: se
   // propone "Aprobada" (se puede cambiar a Pendiente si falta el OK).
@@ -1359,6 +1404,91 @@ function textoMovComp(n){
   const d=compDiasDe(n);
   return COMP_MOV_LABEL[compMovimientoDe(n)]+" · "+d+" día"+(d===1?"":"s");
 }
+// Envío a RRHH (Base DGFIS): solo llegadas tarde y compensatorios tomados y aprobados, y solo al cargarlos (no al editar).
+const AREA_RRHH="VENTA ILEGAL";
+// Las cargas de esta página se registran como de VENTA ILEGAL por la página, no por la cuenta (ver reglas de Base DGFIS).
+const PORTAL_RRHH="dgfis-gcaba";
+// Licencia médica y ordinaria: la fuente es RRHH. El portal ya no las carga (formulario, carga diaria, importación) y las muestra
+// desde RRHH en el día. Las que ya estaban cargadas en el portal quedan como historial y se pueden seguir editando.
+const TIPOS_DE_RRHH=["Licencia Médica","Licencia Ordinaria"];
+function esTipoDeRrhh(t){return TIPOS_DE_RRHH.includes(t);}
+// Las licencias activas de RRHH entran en el día (ver rrhh-licencias.js); _licRrhh es la misma vista que usa la pestaña.
+if(window.RrhhLicencias) window.RrhhLicencias.iniciar({gerencia:AREA_RRHH, alCargar:(v)=>{_licRrhh=v;}, alActualizar:()=>{ if(typeof renderAll==="function") renderAll(); }});
+// La nómina (activos y bajas) sigue a RRHH: compara y aplica lo tildado con la misma baja/reactivación de la pestaña Nómina.
+function montarNominaRrhh(){
+  if(!window.RrhhEnvio||!window.RrhhEnvio.panelNomina) return false;
+  window.RrhhEnvio.panelNomina("#rrhh-nomina",{
+    gerencia:AREA_RRHH,portal:PORTAL_RRHH,
+    listar:()=>window.nomina.map(p=>({id:p.id,nombre:p.nombre,cuil:p.cuil||"",activo:p.estado!=="Baja"})),
+    baja:async(x,motivo)=>{const p=window.nomina.find(n=>n.id===x.id);if(!p)return;const act={...p,estado:"Baja",motivoBaja:motivo,fechaBaja:getFecha()};await window._guardarPersona(act);const i=window.nomina.findIndex(n=>n.id===x.id);if(i>=0)window.nomina[i]=act;renderAll();},
+    reactivar:async(x)=>{const p=window.nomina.find(n=>n.id===x.id);if(!p)return;const act={...p,estado:"Activo"};delete act.motivoBaja;delete act.fechaBaja;await window._guardarPersona(act);const i=window.nomina.findIndex(n=>n.id===x.id);if(i>=0)window.nomina[i]=act;renderAll();}
+  });
+  return true;
+}
+// ---- Licencias de RRHH (solo lectura) ----
+// RRHH es la fuente de verdad de las licencias: esta pestaña muestra lo que publicó para VENTA ILEGAL y, para comparar durante
+// la transición, qué tiene cargado el portal para esa persona en esas fechas (cruce por CUIL).
+let _licRrhh=null;
+async function cargarLicRrhh(forzar){
+  const est=document.getElementById("lr-estado");
+  if(_licRrhh&&!forzar){renderLicRrhh();return;}
+  if(!window.RrhhEnvio||!window.RrhhEnvio.licenciasDe){est.textContent="Falta el módulo de RRHH.";return;}
+  if(!window.RrhhEnvio.conectado()){est.textContent="Sin conexión con RRHH: entrá al portal con tu clave (o conectate en el panel de arriba) para ver las licencias.";return;}
+  est.textContent="Cargando licencias de RRHH…";
+  try{
+    const v=await window.RrhhEnvio.licenciasDe(AREA_RRHH);
+    if(!v){est.textContent="RRHH todavía no publicó las licencias de "+AREA_RRHH+".";return;}
+    _licRrhh=v;
+    if(window.RrhhLicencias) window.RrhhLicencias.poner(v);
+    const tipos=[...new Set(v.licencias.map(l=>l.tipo).filter(Boolean))].sort();
+    document.getElementById("lr-tipo").innerHTML='<option value="">Todos los tipos</option>'+tipos.map(t=>'<option>'+esc(t)+'</option>').join("");
+    const anios=[...new Set(v.licencias.map(l=>String(l.inicio||"").slice(0,4)).filter(a=>/^\d{4}$/.test(a)))].sort().reverse();
+    const hoy=String(new Date().getFullYear());
+    document.getElementById("lr-anio").innerHTML='<option value="">Todos los años</option>'+anios.map(a=>'<option'+(a===hoy?' selected':'')+'>'+a+'</option>').join("");
+    renderLicRrhh();
+  }catch(e){
+    est.textContent=e&&e.code==="permission-denied"?"Tu cuenta de RRHH no está habilitada para ver las licencias de "+AREA_RRHH+": pedile a RRHH que la vincule al portal.":"No se pudieron leer las licencias de RRHH: "+(e&&e.message||e);
+  }
+}
+function renderLicRrhh(){
+  const v=_licRrhh; if(!v) return;
+  const q=(document.getElementById("lr-buscar").value||"").trim().toUpperCase();
+  const ft=document.getElementById("lr-tipo").value, fe=document.getElementById("lr-est").value, fa=document.getElementById("lr-anio").value, fc=document.getElementById("lr-cmp").value;
+  const porCuil={}; for(const p of (window.nomina||[])) if(p.cuil) porCuil[String(p.cuil)]=p;
+  const porPersona={}; for(const n of (window.novedades||[])) (porPersona[n.personaId]=porPersona[n.personaId]||[]).push(n);
+  const fmt=(d)=>d?String(d).slice(8,10)+"/"+String(d).slice(5,7)+"/"+String(d).slice(0,4):"";
+  // RRHH guarda la fecha de publicación como fecha de Firestore (Timestamp) o como texto ISO.
+  const pub=v.actualizado&&typeof v.actualizado.toDate==="function"?v.actualizado.toDate().toISOString():String(v.actualizado||"");
+  const COL={VALIDADA:"#2e7d32",PENDIENTE:"#b26a00",OBSERVADA:"#8a5a00",RECHAZADA:"#b3261e"};
+  let filas=v.licencias.map(l=>{
+    const p=porCuil[String(l.cuil)];
+    const nombre=p?p.nombre:((v.agentes[l.cuil]||{}).n||l.cuil);
+    const ini=l.inicio||"", fin=l.fin||l.inicio||"";
+    const delPortal=p?(porPersona[p.id]||[]).filter(n=>{const a=n.licIni||n.fecha||"", b=n.licFin||n.licIni||n.fecha||""; return a&&a<=fin&&b>=ini&&n.tipo!=="Presente";}):[];
+    return {l,nombre,delPortal};
+  });
+  filas=filas.filter(f=>(!q||f.nombre.toUpperCase().includes(q))&&(!ft||f.l.tipo===ft)&&(!fe||f.l.est===fe)&&(!fa||String(f.l.inicio||"").startsWith(fa))&&(!fc||(fc==="no"?!f.delPortal.length:f.delPortal.length)));
+  const faltan=filas.filter(f=>!f.delPortal.length).length;
+  document.getElementById("lr-estado").textContent="Fuente: RRHH (Base DGFIS) · publicado "+fmt(pub.slice(0,10))+" · "+filas.length+" licencias"+(filas.length?" · "+faltan+" no están en el portal":"")+". Solo lectura: las licencias se cargan y validan en RRHH.";
+  document.getElementById("lr-filas").innerHTML=filas.slice(0,1000).map(f=>'<tr style="border-bottom:1px solid #eef">'
+    +'<td style="padding:5px 6px">'+esc(f.nombre)+'</td><td>'+esc(f.l.tipo||"")+'</td><td>'+fmt(f.l.inicio)+'</td><td>'+fmt(f.l.fin)+'</td>'
+    +'<td>'+(f.l.dias!=null?esc(String(f.l.dias)):"")+'</td><td>'+(f.l.m?esc(String(f.l.m)):"")+'</td>'
+    +'<td style="color:'+(COL[f.l.est]||"#555")+';font-weight:600" title="'+esc(f.l.motivo||"")+'">'+esc(f.l.est||"")+'</td>'
+    +'<td>'+(f.delPortal.length?esc([...new Set(f.delPortal.map(n=>n.tipo))].join(", ")):'<span style="color:#b26a00">— no está</span>')+'</td></tr>').join("")
+    +(filas.length>1000?'<tr><td colspan="8" style="padding:6px;color:#777">Se muestran las primeras 1000: usá los filtros.</td></tr>':"");
+}
+async function enviarARrhh(nov,esNueva){
+  if(!window.RrhhEnvio) return null;
+  const t=(nov.tipo||"").toLowerCase();
+  if(t!=="llegada tarde"&&t!=="compensatorio") return null;
+  // Envía quien está conectado con una cuenta vinculada a este portal (o con rol área de la gerencia); para el resto, ningún aviso.
+  if(!window.RrhhEnvio.puedeCargar||!window.RrhhEnvio.puedeCargar(AREA_RRHH,PORTAL_RRHH)) return null;
+  if(!esNueva) return "no se reenvía al editar";
+  if(t==="compensatorio"&&nov.compMovimiento==="descontado"&&nov.estadoLic!=="Aprobada") return "el compensatorio no está aprobado: no se envía";
+  const p=window.nomina.find(x=>x.id===nov.personaId)||{};
+  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH});
+  return r.mensaje;
+}
 function revisarNovedad(){
   if(!puedeEditar()){toast("🔒 Sólo lectura: no tenés permiso para editar este módulo.");return;}
   if(!_novPersonaId){alert("Seleccioná una persona.");return;}
@@ -1389,6 +1519,7 @@ function revisarNovedad(){
       nov.licIni=fechaNov;nov.licFin=hasta;
     }
   }
+  if(_novTipo.toLowerCase()==="llegada tarde"){const m=parseInt(document.getElementById("mn-minutos").value,10);if(!(m>0)){alert("Indicá los minutos de demora.");return;}nov.minutos=m;}
   const original=_editNovId?window.novedades.find(x=>x.id===_editNovId):null;
   if(original&&original._chunk!==undefined) nov._chunk=original._chunk;
   conAuditoria(nov,original);
@@ -1408,6 +1539,7 @@ function renderConfirmNovedad(nov){
   ];
   if(nov.estadoLic) filas.push(["Estado",badgeEstadoLic(nov.estadoLic)]);
   if(esCompensatorio(nov.tipo)) filas.push(["Movimiento",esc(textoMovComp(nov))]);
+  if(nov.minutos) filas.push(["Minutos de demora",esc(String(nov.minutos))]);
   filas.push(["Detalle",nov.detalle?esc(nov.detalle):"—"]);
   document.getElementById("mn-confirm-ficha").innerHTML=filas.map(([k,v])=>
     "<div class=\"ficha-item\"><div class=\"ficha-key\">"+k+"</div><div class=\"ficha-val\">"+v+"</div></div>"
@@ -1421,6 +1553,7 @@ async function confirmarGuardarNovedad(){
   const nov=_novPendiente;
   try{
     await window._guardarNovedad(nov);
+    const envio=await enviarARrhh(nov,!_editNovId);
     // Recién si el guardado en Firestore funcionó se refleja en la lista
     // local y se cierra el modal — si falla, sigue abierto con los mismos
     // datos cargados para poder reintentar, en vez de dar por guardado algo
@@ -1434,7 +1567,7 @@ async function confirmarGuardarNovedad(){
     cerrarModal("modal-novedad-overlay");
     renderAll();
     if(document.getElementById("panel-compensatorios").classList.contains("active")) renderCompensatorios();
-    toast("✅ Novedad guardada");
+    toast("✅ Novedad guardada"+(envio?" · RRHH: "+envio:""),envio?6000:2400);
     _novPendiente=null;
   }catch(e){toast("❌ Error al guardar: "+e.message,4000);console.error(e);}
 }
@@ -2514,9 +2647,10 @@ async function previsualizarAsistencia() {
     window.novedades.forEach(n => { existentes[n.personaId+"|"+n.fecha+"|"+n.tipo] = n; });
 
     const paraImportar = [];
-    let sinCambios = 0;
+    let sinCambios = 0, omitidasRrhh = 0;
     novedades.forEach(n => {
       const existente = existentes[n.personaId+"|"+n.fecha+"|"+n.tipo];
+      if(!existente && esTipoDeRrhh(n.tipo)) { omitidasRrhh++; return; } // la fuente es RRHH
       if(!existente) { paraImportar.push({...n, _accion:"nueva"}); return; }
       // Sólo "Llegada tarde" se re-considera si cambió el horario (detalle);
       // el resto de los tipos sigue tratándose como duplicado sin más, igual que antes.
@@ -2542,6 +2676,7 @@ async function previsualizarAsistencia() {
       (actualizarCount > 0 ? ", " + actualizarCount + " para actualizar horario" : "") +
       " a importar" +
       (sinCambios > 0 ? " (" + sinCambios + " ya existentes sin cambios, se omiten)" : "") +
+      (omitidasRrhh > 0 ? " · " + omitidasRrhh + " de licencia médica/ordinaria no se importan: se toman de RRHH" : "") +
       " — " + Object.keys(porPersona).length + " personas";
 
     document.getElementById("asist-preview-body").innerHTML =
@@ -2699,5 +2834,6 @@ async function renombrarTipoNov(idx, nuevoNombre) {
 </script>
 <script src="personal-nav.js?v=6"></script>
 <script>perfInstrumentar(["cargarTodo","init","renderAll","actualizarBadgeActivos","renderNovedades","renderCargaDiaria","renderNomina","renderHistorial","renderCompensatorios","renderRanking","confirmarGuardarNovedad","guardarCargaDiaria","onCargaZonaChange","_guardarAsignacion","_guardarNovedad","_guardarNovedadesBulk"]);</script>
+<script>window.addEventListener("load",function(){var m=function(){if(window.RrhhEnvio){window.RrhhEnvio.montar("#rrhh-conexion",{gerencia:AREA_RRHH,portal:PORTAL_RRHH});montarNominaRrhh();return true;}};if(!m())setTimeout(m,800);});</script>
 </body>
 </html>

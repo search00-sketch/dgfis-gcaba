@@ -75,10 +75,14 @@ function moverFecha(inputId, dias){
 //  devolvía el recorrido completo.
 // ============================================================
 let _idxPersonal = null;
+// window.novedadesRrhh (opcional): licencias que vienen de RRHH (Base DGFIS) y el portal ya no carga. Solo se suman a los
+// índices de consulta (estado del día, novedades activas): nunca se guardan en el portal. Las páginas que no las cargan no cambian.
+const _SIN_RRHH = Object.freeze([]);
 function _indicesPersonal() {
-  const nov = window.novedades || [], nom = window.nomina || [];
+  const base = window.novedades || [], rrhh = window.novedadesRrhh || _SIN_RRHH, nom = window.nomina || [];
   const ix = _idxPersonal;
-  if (ix && ix.nov === nov && ix.novLen === nov.length && ix.nom === nom && ix.nomLen === nom.length) return ix;
+  if (ix && ix.base === base && ix.baseLen === base.length && ix.rrhh === rrhh && ix.rrhhLen === rrhh.length && ix.nom === nom && ix.nomLen === nom.length) return ix;
+  const nov = rrhh.length ? base.concat(rrhh) : base;
   const porPersona = new Map();
   for (const n of nov) {
     let l = porPersona.get(n.personaId);
@@ -88,7 +92,7 @@ function _indicesPersonal() {
   const porId = new Map();
   // Igual que nomina.find(): ante ids repetidos gana el primero.
   for (const p of nom) if (!porId.has(p.id)) porId.set(p.id, p);
-  _idxPersonal = { nov, novLen: nov.length, nom, nomLen: nom.length, porPersona, porId, hoyPorFecha: new Map() };
+  _idxPersonal = { nov, novLen: nov.length, base, baseLen: base.length, rrhh, rrhhLen: rrhh.length, nom, nomLen: nom.length, porPersona, porId, hoyPorFecha: new Map() };
   queueMicrotask(invalidarIndicesPersonal);
   return _idxPersonal;
 }
@@ -155,8 +159,9 @@ function esNovedadAusencia(tipo){
   const t=(tipo||'').toLowerCase();
   return t.includes('licencia')||t.includes('ausencia')||t.includes('compensatorio')||t.includes('articulo')||t.includes('artículo');
 }
+// Lo que viene de RRHH (window.novedadesRrhh, origenRrhh) es siempre una ausencia del día: licencia, franco, artículo o estudio.
 function personaAusenteEnFecha(pid,fecha){
-  return novedadesDePersona(pid).some(n=>esNovedadAusencia(n.tipo)&&!esMovimientoSoloSaldo(n)&&n.estadoLic!=='Rechazada'&&novedadCubreFecha(n,fecha));
+  return novedadesDePersona(pid).some(n=>(n.origenRrhh||esNovedadAusencia(n.tipo))&&!esMovimientoSoloSaldo(n)&&n.estadoLic!=='Rechazada'&&novedadCubreFecha(n,fecha));
 }
 
 function badgeTurno(t){return `<span class="badge ${TURNOS_BADGE[t]||'bdg-admin'}">${esc(t||'—')}</span>`;}

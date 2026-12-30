@@ -304,9 +304,13 @@
 </div>
 
 <script>window.MODULO_ID='asignacion';</script>
-<script src="personal-auth.js?v=9"></script>
-<script src="personal-dominio.js?v=13"></script>
+<script src="personal-auth.js?v=10"></script>
+<script src="personal-dominio.js?v=15"></script>
 <script src="personal-datos.js?v=7"></script>
+<!-- Licencias de RRHH (Base DGFIS): quien tiene una licencia activa en RRHH no se ofrece para asignar zona. -->
+<script type="module" src="https://base-dgfis.web.app/modulo/v1/rrhh-envio.js"></script>
+<script src="rrhh-licencias.js?v=2"></script>
+<script>window.RrhhLicencias.iniciar({gerencia:"VENTA ILEGAL", alActualizar:function(){ if(typeof renderAll==="function") renderAll(); }});</script>
 
 <script type="module">
 
