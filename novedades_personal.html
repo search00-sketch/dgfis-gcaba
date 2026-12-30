@@ -483,13 +483,19 @@
       <div id="mn-rrhh-lic" style="display:none;margin-bottom:12px">
         <div class="form-row">
           <div class="form-field" id="mn-rrhh-cert-wrap"><label class="fl">¿Presenta certificado?</label>
-            <select class="form-input" id="mn-rrhh-cert"><option value="">— Elegí —</option><option>SI</option><option>NO</option><option>NO NECESITA</option></select></div>
+            <select class="form-input" id="mn-rrhh-cert" onchange="actualizarArchivoCert()"><option value="">— Elegí —</option><option>SI</option><option>NO</option><option>NO NECESITA</option></select></div>
           <div class="form-field"><label class="fl">¿Se carga en MIA?</label>
             <select class="form-input" id="mn-rrhh-mia"><option value="">— Elegí —</option><option>SI</option><option>NO</option><option>NO NECESITA</option></select></div>
           <div class="form-field" id="mn-rrhh-periodo-wrap"><label class="fl">Período (año)</label>
-            <input type="number" min="2000" max="2100" step="1" class="form-input" id="mn-rrhh-periodo"></div>
+            <input type="number" min="2000" max="2100" step="1" class="form-input" id="mn-rrhh-periodo" oninput="this.dataset.auto='';renderSaldoOrdinaria()"></div>
         </div>
-        <div class="nov-info" style="margin-top:6px">🗂 Se envía a RRHH (Base DGFIS) para validar. Si RRHH ya tiene una licencia en esas fechas, no se carga de nuevo. El certificado lo pide RRHH.</div>
+        <div id="mn-rrhh-arch-wrap" style="display:none;margin-top:8px">
+          <label class="fl">Certificado (foto o PDF)</label>
+          <input type="file" class="form-input" id="mn-rrhh-arch" accept="image/*,application/pdf">
+          <div class="nov-info" style="margin-top:4px">📎 Se envía a RRHH con la licencia (la foto se achica sola). Si todavía no lo tenés, se puede dejar vacío: RRHH lo reclama.</div>
+        </div>
+        <div id="mn-rrhh-saldo" style="display:none;margin-top:8px"></div>
+        <div class="nov-info" style="margin-top:6px">🗂 Se envía a RRHH (Base DGFIS) para validar. Si RRHH ya tiene una licencia en esas fechas, no se carga de nuevo.</div>
       </div>
       <div id="mn-min-wrap" style="display:none;margin-bottom:12px">
         <label class="fl">Minutos de demora</label>
@@ -1300,7 +1306,7 @@ async function reactivarPersona(id){
 //  MODAL NOVEDAD
 // ============================================================
 const TIPO_ICONS={"Licencia":"📋","Licencia Médica":"🏥","Licencia Ordinaria":"📋","Llegada tarde":"⏰","Retiro anticipado":"🚪","Ausencia":"❌","Otro":"📝"};
-let _novPersonaId=null,_novTipo=null,_editNovId=null,_novPendiente=null;
+let _novPersonaId=null,_novTipo=null,_editNovId=null,_novPendiente=null,_novArchivo=null;
 
 function renderTiposGrid(tipoSel){
   const tiposForm=(window.tiposNovedad||[]);
@@ -1385,7 +1391,7 @@ function filtrarPersonasAC(){
   list.innerHTML=res.map(p=>"<div class=\"autocomplete-item\" onclick=\"selPersonaAC(\'"+p.id+"\',\'"+escJsAttr(p.nombre)+"\')\" >"+esc(p.nombre)+" <span style=\"color:#888;font-size:11px\">"+esc(p.rol||"")+"</span></div>").join("");
   list.classList.add("open");
 }
-function selPersonaAC(id,nombre){_novPersonaId=id;document.getElementById("mn-persona-input").value=nombre;document.getElementById("mn-persona-list").classList.remove("open");}
+function selPersonaAC(id,nombre){_novPersonaId=id;setTimeout(renderSaldoOrdinaria,0);document.getElementById("mn-persona-input").value=nombre;document.getElementById("mn-persona-list").classList.remove("open");}
 function selTipo(btn,tipo){
   _novTipo=tipo;
   document.querySelectorAll(".tipo-btn").forEach(b=>b.classList.remove("sel"));
@@ -1514,7 +1520,33 @@ function mostrarCamposRrhhLic(tipo,n){
   document.getElementById("mn-rrhh-periodo-wrap").style.display=es&&!medica?"":"none";
   document.getElementById("mn-rrhh-cert").value=n.certificado||"";
   document.getElementById("mn-rrhh-mia").value=n.cargaMia||"";
-  document.getElementById("mn-rrhh-periodo").value=n.periodo||(es&&!medica?String(new Date().getFullYear()):"");
+  const per=document.getElementById("mn-rrhh-periodo");
+  per.value=n.periodo||(es&&!medica?String(new Date().getFullYear()):""); per.dataset.auto=n.periodo?"":"1";
+  document.getElementById("mn-rrhh-arch").value="";
+  actualizarArchivoCert();
+  renderSaldoOrdinaria();
+}
+// El archivo del certificado se pide solo en la médica con certificado «SI».
+function actualizarArchivoCert(){
+  const ver=_novTipo==="Licencia Médica"&&document.getElementById("mn-rrhh-cert").value==="SI"&&!_editNovId;
+  document.getElementById("mn-rrhh-arch-wrap").style.display=ver?"":"none";
+}
+// Licencia ordinaria: días por período según RRHH (corresponden, tomados —con las pendientes de validar— y quedan), para
+// elegir de qué año sale. Si el período no lo tocó la persona, se propone el más viejo que todavía tiene días.
+function renderSaldoOrdinaria(){
+  const caja=document.getElementById("mn-rrhh-saldo"), per=document.getElementById("mn-rrhh-periodo");
+  if(_novTipo!=="Licencia Ordinaria"||!_novPersonaId){caja.style.display="none";return;}
+  const v=window.RrhhLicencias&&window.RrhhLicencias.vista(), p=window.nomina.find(x=>x.id===_novPersonaId);
+  const sd=(v&&p&&p.cuil&&v.agentes[String(p.cuil)]&&v.agentes[String(p.cuil)].sd)||null;
+  caja.style.display="";
+  if(!v){caja.innerHTML='<div class="nov-info">Días disponibles: se ven cuando se cargan las licencias de RRHH (hay que estar conectado).</div>';return;}
+  if(!sd||!sd.length){caja.innerHTML='<div class="nov-info">RRHH no tiene días de ordinaria cargados para esta persona.</div>';return;}
+  const filas=sd.slice().sort((a,b)=>a.p-b.p).map(x=>({p:x.p,c:x.c,t:x.t||0,q:(x.c||0)-(x.t||0)}));
+  if(per.dataset.auto==="1"){const prox=filas.find(x=>x.q>0); if(prox) per.value=String(prox.p);}
+  const sel=parseInt(per.value,10);
+  caja.innerHTML='<div class="nov-info"><b>Días de ordinaria según RRHH</b> (incluye las pendientes de validar):<br>'
+    +filas.map(x=>'<span style="display:inline-block;margin:2px 10px 0 0;'+(x.p===sel?'font-weight:700;color:#1d4ed8':'')+'">'+x.p+': quedan <b>'+x.q+'</b> de '+x.c+(x.t?' (tomados '+x.t+')':'')+'</span>').join("")
+    +(filas.some(x=>x.p===sel)?'':'<br><span style="color:#b26a00">El período '+(sel||"elegido")+' no tiene días cargados en RRHH.</span>')+'</div>';
 }
 // Licencia de RRHH de esa persona que se superpone con [ini, fin] (activa: validada, pendiente u observada), o null.
 function licenciaEnRrhh(personaId,ini,fin){
@@ -1574,8 +1606,14 @@ async function enviarARrhh(nov,esNueva){
   if(!esNueva) return "no se reenvía al editar";
   if(t==="compensatorio"&&nov.compMovimiento==="descontado"&&nov.estadoLic!=="Aprobada") return "el compensatorio no está aprobado: no se envía";
   const p=window.nomina.find(x=>x.id===nov.personaId)||{};
-  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH,sinAdjunto:true});
-  return r.mensaje;
+  // Certificado de la médica: se achica y viaja con la licencia. Si no se puede preparar, se envía sin archivo y se avisa.
+  let adjunto=null, avisoArchivo="";
+  if(_novArchivo&&nov.tipo==="Licencia Médica"){
+    try{ adjunto=await window.RrhhEnvio.prepararAdjunto(_novArchivo); }catch(e){ avisoArchivo=" (no se pudo adjuntar el certificado: "+e.message+")"; }
+  }
+  _novArchivo=null;
+  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH,sinAdjunto:true,adjunto});
+  return r.mensaje+avisoArchivo;
 }
 function revisarNovedad(){
   if(!puedeEditar()){toast("🔒 Sólo lectura: no tenés permiso para editar este módulo.");return;}
@@ -1609,6 +1647,15 @@ function revisarNovedad(){
   }
   if(_novTipo.toLowerCase()==="llegada tarde"){const m=parseInt(document.getElementById("mn-minutos").value,10);if(!(m>0)){alert("Indicá los minutos de demora.");return;}nov.minutos=m;}
   if(esTipoDeRrhh(_novTipo)){ const err=datosRrhhLic(nov,!_editNovId); if(err){alert(err);return;} }
+  _novArchivo=null;
+  if(!_editNovId&&nov.tipo==="Licencia Médica"&&nov.certificado==="SI"){
+    const f=(document.getElementById("mn-rrhh-arch").files||[])[0];
+    if(f){
+      if(!(f.type==="application/pdf"||/^image\//.test(f.type))){alert("El certificado tiene que ser una foto (JPG/PNG) o un PDF.");return;}
+      if(f.type==="application/pdf"&&f.size>450000){alert("El PDF pesa demasiado (máx. ~450 KB): sacale una foto al certificado en su lugar.");return;}
+      _novArchivo=f;
+    }
+  }
   const original=_editNovId?window.novedades.find(x=>x.id===_editNovId):null;
   if(original&&original._chunk!==undefined) nov._chunk=original._chunk;
   conAuditoria(nov,original);
@@ -1629,7 +1676,7 @@ function renderConfirmNovedad(nov){
   if(nov.estadoLic) filas.push(["Estado",badgeEstadoLic(nov.estadoLic)]);
   if(esCompensatorio(nov.tipo)) filas.push(["Movimiento",esc(textoMovComp(nov))]);
   if(nov.minutos) filas.push(["Minutos de demora",esc(String(nov.minutos))]);
-  if(nov.certificado) filas.push(["¿Presenta certificado?",esc(nov.certificado)]);
+  if(nov.certificado) filas.push(["¿Presenta certificado?",esc(nov.certificado)+(_novArchivo?" · 📎 "+esc(_novArchivo.name):(nov.certificado==="SI"&&!_editNovId?" · sin archivo (RRHH lo reclama)":""))]);
   if(nov.cargaMia) filas.push(["¿Se carga en MIA?",esc(nov.cargaMia)]);
   if(nov.periodo) filas.push(["Período",esc(String(nov.periodo))]);
   filas.push(["Detalle",nov.detalle?esc(nov.detalle):"—"]);
