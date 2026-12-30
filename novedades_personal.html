@@ -525,7 +525,7 @@
       <button class="btn btn-gris" onclick="cerrarModal('modal-novedad-overlay')">Cancelar</button>
     </div>
     <div class="modal-actions" id="mn-actions-confirm" style="display:none">
-      <button class="btn btn-verde" onclick="confirmarGuardarNovedad()">✅ Validar y guardar</button>
+      <button class="btn btn-verde" id="mn-btn-guardar" onclick="confirmarGuardarNovedad()">✅ Validar y guardar</button>
       <button class="btn btn-gris" onclick="volverFormNovedad()">← Volver</button>
     </div>
   </div>
@@ -1613,6 +1613,13 @@ async function enviarARrhh(nov,esNueva){
   }
   _novArchivo=null;
   const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH,sinAdjunto:true,adjunto});
+  // Hasta que RRHH vuelva a publicar sus licencias, la que se acaba de mandar no figura: se anota acá como pendiente para que no
+  // se pueda mandar de nuevo (a esta persona y en estas fechas) ni se pierda su estado en la lista.
+  const v=window.RrhhLicencias&&window.RrhhLicencias.vista();
+  if(r.estado==="ENVIADA"&&v&&p.cuil&&nov.licIni){
+    const tipo=nov.tipo.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+    (v.licencias=v.licencias||[]).push({id:"local-"+nov.id,cuil:String(p.cuil),tipo,inicio:nov.licIni,fin:nov.licFin||nov.licIni,est:"PENDIENTE",local:true});
+  }
   return r.mensaje+avisoArchivo;
 }
 function revisarNovedad(){
@@ -1687,9 +1694,13 @@ function renderConfirmNovedad(nov){
 function volverFormNovedad(){
   mostrarVistaForm();
 }
+// En la red del GCBA guardar tarda unos segundos: cada clic de más mandaba la misma licencia otra vez a RRHH (llegaban
+// repetidas como error). Mientras guarda, el botón queda deshabilitado y los clics extra se ignoran.
+let _novGuardando=false;
 async function confirmarGuardarNovedad(){
-  if(!_novPendiente)return;
-  const nov=_novPendiente;
+  if(!_novPendiente||_novGuardando)return;
+  const nov=_novPendiente, btn=document.getElementById("mn-btn-guardar"), txtBtn=btn?btn.textContent:"";
+  _novGuardando=true; if(btn){btn.disabled=true;btn.textContent="⏳ Guardando…";}
   try{
     await window._guardarNovedad(nov);
     const envio=await enviarARrhh(nov,!_editNovId);
@@ -1709,6 +1720,7 @@ async function confirmarGuardarNovedad(){
     toast("✅ Novedad guardada"+(envio?" · RRHH: "+envio:""),envio?6000:2400);
     _novPendiente=null;
   }catch(e){toast("❌ Error al guardar: "+e.message,4000);console.error(e);}
+  finally{_novGuardando=false; if(btn){btn.disabled=false;btn.textContent=txtBtn;}}
 }
 
 // ============================================================
