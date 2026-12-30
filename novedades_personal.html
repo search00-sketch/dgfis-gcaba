@@ -148,12 +148,30 @@
   <button class="tab" onclick="window.cambiarTab('historial',this)">📅 Historial</button>
   <button class="tab" onclick="window.cambiarTab('compensatorios',this)">⚖️ Compensatorios</button>
   <button class="tab" onclick="window.cambiarTab('ranking',this)">🏆 Ranking</button>
+  <button class="tab" onclick="window.cambiarTab('licrrhh',this);cargarLicRrhh()">🗂 Licencias RRHH</button>
   <button class="tab" id="tabCargaNomina" style="display:none" onclick="window.cambiarTab('carga',this)">📥 Cargar Nómina</button>
   <button class="tab" id="tabImportAsistencia" style="display:none" onclick="window.cambiarTab('asistencia',this)">📊 Importar Asistencia</button>
   <button class="tab" id="tabTiposNovedad" style="display:none" onclick="window.cambiarTab('tiposnovedad',this)">⚙ Tipos de novedad</button>
 </div>
 
 <div class="content">
+
+<!-- PANEL LICENCIAS RRHH: lo que tiene RRHH (Base DGFIS), que es la fuente de verdad de las licencias. Solo lectura. -->
+<div class="panel" id="panel-licrrhh">
+  <div class="nov-info" id="lr-estado" style="margin-bottom:10px">Cargando licencias de RRHH…</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+    <input type="text" class="form-input" id="lr-buscar" placeholder="🔍 Buscar nombre…" style="flex:1;min-width:180px" oninput="renderLicRrhh()">
+    <select class="form-input" id="lr-tipo" onchange="renderLicRrhh()" style="width:auto"><option value="">Todos los tipos</option></select>
+    <select class="form-input" id="lr-est" onchange="renderLicRrhh()" style="width:auto"><option value="">Todos los estados</option><option>VALIDADA</option><option>PENDIENTE</option><option>OBSERVADA</option><option>RECHAZADA</option></select>
+    <select class="form-input" id="lr-anio" onchange="renderLicRrhh()" style="width:auto"></select>
+    <select class="form-input" id="lr-cmp" onchange="renderLicRrhh()" style="width:auto"><option value="">Todas</option><option value="no">Solo las que el portal no tiene</option><option value="si">Solo las que el portal también tiene</option></select>
+    <button class="btn" type="button" onclick="cargarLicRrhh(true)">⟳ Actualizar</button>
+  </div>
+  <div style="overflow:auto"><table class="tabla" style="width:100%;border-collapse:collapse;font-size:13px">
+    <thead><tr style="text-align:left;border-bottom:1px solid #ccd"><th style="padding:6px">Agente</th><th>Tipo (RRHH)</th><th>Desde</th><th>Hasta</th><th>Días</th><th>Min.</th><th>Estado</th><th>En el portal</th></tr></thead>
+    <tbody id="lr-filas"></tbody>
+  </table></div>
+</div>
 
 <!-- PANEL NOVEDADES -->
 <div class="panel active" id="panel-novedades">
@@ -1390,6 +1408,55 @@ function montarNominaRrhh(){
     reactivar:async(x)=>{const p=window.nomina.find(n=>n.id===x.id);if(!p)return;const act={...p,estado:"Activo"};delete act.motivoBaja;delete act.fechaBaja;await window._guardarPersona(act);const i=window.nomina.findIndex(n=>n.id===x.id);if(i>=0)window.nomina[i]=act;renderAll();}
   });
   return true;
+}
+// ---- Licencias de RRHH (solo lectura) ----
+// RRHH es la fuente de verdad de las licencias: esta pestaña muestra lo que publicó para VENTA ILEGAL y, para comparar durante
+// la transición, qué tiene cargado el portal para esa persona en esas fechas (cruce por CUIL).
+let _licRrhh=null;
+async function cargarLicRrhh(forzar){
+  const est=document.getElementById("lr-estado");
+  if(_licRrhh&&!forzar){renderLicRrhh();return;}
+  if(!window.RrhhEnvio||!window.RrhhEnvio.licenciasDe){est.textContent="Falta el módulo de RRHH.";return;}
+  if(!window.RrhhEnvio.conectado()){est.textContent="Sin conexión con RRHH: entrá al portal con tu clave (o conectate en el panel de arriba) para ver las licencias.";return;}
+  est.textContent="Cargando licencias de RRHH…";
+  try{
+    const v=await window.RrhhEnvio.licenciasDe(AREA_RRHH);
+    if(!v){est.textContent="RRHH todavía no publicó las licencias de "+AREA_RRHH+".";return;}
+    _licRrhh=v;
+    const tipos=[...new Set(v.licencias.map(l=>l.tipo).filter(Boolean))].sort();
+    document.getElementById("lr-tipo").innerHTML='<option value="">Todos los tipos</option>'+tipos.map(t=>'<option>'+esc(t)+'</option>').join("");
+    const anios=[...new Set(v.licencias.map(l=>String(l.inicio||"").slice(0,4)).filter(a=>/^\d{4}$/.test(a)))].sort().reverse();
+    const hoy=String(new Date().getFullYear());
+    document.getElementById("lr-anio").innerHTML='<option value="">Todos los años</option>'+anios.map(a=>'<option'+(a===hoy?' selected':'')+'>'+a+'</option>').join("");
+    renderLicRrhh();
+  }catch(e){
+    est.textContent=e&&e.code==="permission-denied"?"Tu cuenta de RRHH no está habilitada para ver las licencias de "+AREA_RRHH+": pedile a RRHH que la vincule al portal.":"No se pudieron leer las licencias de RRHH: "+(e&&e.message||e);
+  }
+}
+function renderLicRrhh(){
+  const v=_licRrhh; if(!v) return;
+  const q=(document.getElementById("lr-buscar").value||"").trim().toUpperCase();
+  const ft=document.getElementById("lr-tipo").value, fe=document.getElementById("lr-est").value, fa=document.getElementById("lr-anio").value, fc=document.getElementById("lr-cmp").value;
+  const porCuil={}; for(const p of (window.nomina||[])) if(p.cuil) porCuil[String(p.cuil)]=p;
+  const porPersona={}; for(const n of (window.novedades||[])) (porPersona[n.personaId]=porPersona[n.personaId]||[]).push(n);
+  const fmt=(d)=>d?String(d).slice(8,10)+"/"+String(d).slice(5,7)+"/"+String(d).slice(0,4):"";
+  const COL={VALIDADA:"#2e7d32",PENDIENTE:"#b26a00",OBSERVADA:"#8a5a00",RECHAZADA:"#b3261e"};
+  let filas=v.licencias.map(l=>{
+    const p=porCuil[String(l.cuil)];
+    const nombre=p?p.nombre:((v.agentes[l.cuil]||{}).n||l.cuil);
+    const ini=l.inicio||"", fin=l.fin||l.inicio||"";
+    const delPortal=p?(porPersona[p.id]||[]).filter(n=>{const a=n.licIni||n.fecha||"", b=n.licFin||n.licIni||n.fecha||""; return a&&a<=fin&&b>=ini&&n.tipo!=="Presente";}):[];
+    return {l,nombre,delPortal};
+  });
+  filas=filas.filter(f=>(!q||f.nombre.toUpperCase().includes(q))&&(!ft||f.l.tipo===ft)&&(!fe||f.l.est===fe)&&(!fa||String(f.l.inicio||"").startsWith(fa))&&(!fc||(fc==="no"?!f.delPortal.length:f.delPortal.length)));
+  const faltan=filas.filter(f=>!f.delPortal.length).length;
+  document.getElementById("lr-estado").textContent="Fuente: RRHH (Base DGFIS) · publicado "+fmt(String(v.actualizado||"").slice(0,10))+" · "+filas.length+" licencias"+(filas.length?" · "+faltan+" no están en el portal":"")+". Solo lectura: las licencias se cargan y validan en RRHH.";
+  document.getElementById("lr-filas").innerHTML=filas.slice(0,1000).map(f=>'<tr style="border-bottom:1px solid #eef">'
+    +'<td style="padding:5px 6px">'+esc(f.nombre)+'</td><td>'+esc(f.l.tipo||"")+'</td><td>'+fmt(f.l.inicio)+'</td><td>'+fmt(f.l.fin)+'</td>'
+    +'<td>'+(f.l.dias!=null?esc(String(f.l.dias)):"")+'</td><td>'+(f.l.m?esc(String(f.l.m)):"")+'</td>'
+    +'<td style="color:'+(COL[f.l.est]||"#555")+';font-weight:600" title="'+esc(f.l.motivo||"")+'">'+esc(f.l.est||"")+'</td>'
+    +'<td>'+(f.delPortal.length?esc([...new Set(f.delPortal.map(n=>n.tipo))].join(", ")):'<span style="color:#b26a00">— no está</span>')+'</td></tr>').join("")
+    +(filas.length>1000?'<tr><td colspan="8" style="padding:6px;color:#777">Se muestran las primeras 1000: usá los filtros.</td></tr>':"");
 }
 async function enviarARrhh(nov,esNueva){
   if(!window.RrhhEnvio) return null;
