@@ -1378,11 +1378,13 @@ function textoMovComp(n){
 }
 // Envío a RRHH (Base DGFIS): solo llegadas tarde y compensatorios tomados y aprobados, y solo al cargarlos (no al editar).
 const AREA_RRHH="VENTA ILEGAL";
+// Las cargas de esta página se registran como de VENTA ILEGAL por la página, no por la cuenta (ver reglas de Base DGFIS).
+const PORTAL_RRHH="dgfis-gcaba";
 // La nómina (activos y bajas) sigue a RRHH: compara y aplica lo tildado con la misma baja/reactivación de la pestaña Nómina.
 function montarNominaRrhh(){
   if(!window.RrhhEnvio||!window.RrhhEnvio.panelNomina) return false;
   window.RrhhEnvio.panelNomina("#rrhh-nomina",{
-    gerencia:AREA_RRHH,
+    gerencia:AREA_RRHH,portal:PORTAL_RRHH,
     listar:()=>window.nomina.map(p=>({id:p.id,nombre:p.nombre,cuil:p.cuil||"",activo:p.estado!=="Baja"})),
     baja:async(x,motivo)=>{const p=window.nomina.find(n=>n.id===x.id);if(!p)return;const act={...p,estado:"Baja",motivoBaja:motivo,fechaBaja:getFecha()};await window._guardarPersona(act);const i=window.nomina.findIndex(n=>n.id===x.id);if(i>=0)window.nomina[i]=act;renderAll();},
     reactivar:async(x)=>{const p=window.nomina.find(n=>n.id===x.id);if(!p)return;const act={...p,estado:"Activo"};delete act.motivoBaja;delete act.fechaBaja;await window._guardarPersona(act);const i=window.nomina.findIndex(n=>n.id===x.id);if(i>=0)window.nomina[i]=act;renderAll();}
@@ -1393,12 +1395,12 @@ async function enviarARrhh(nov,esNueva){
   if(!window.RrhhEnvio) return null;
   const t=(nov.tipo||"").toLowerCase();
   if(t!=="llegada tarde"&&t!=="compensatorio") return null;
-  // Solo quien está conectado con el rol área de la gerencia envía; para el resto, ningún aviso (la novedad queda en el portal).
-  if(!window.RrhhEnvio.puedeCargar||!window.RrhhEnvio.puedeCargar(AREA_RRHH)) return null;
+  // Envía quien está conectado con una cuenta vinculada a este portal (o con rol área de la gerencia); para el resto, ningún aviso.
+  if(!window.RrhhEnvio.puedeCargar||!window.RrhhEnvio.puedeCargar(AREA_RRHH,PORTAL_RRHH)) return null;
   if(!esNueva) return "no se reenvía al editar";
   if(t==="compensatorio"&&nov.compMovimiento==="descontado"&&nov.estadoLic!=="Aprobada") return "el compensatorio no está aprobado: no se envía";
   const p=window.nomina.find(x=>x.id===nov.personaId)||{};
-  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH}});
+  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH},portal:PORTAL_RRHH});
   return r.mensaje;
 }
 function revisarNovedad(){
@@ -2744,6 +2746,6 @@ async function renombrarTipoNov(idx, nuevoNombre) {
 </script>
 <script src="personal-nav.js?v=6"></script>
 <script>perfInstrumentar(["cargarTodo","init","renderAll","actualizarBadgeActivos","renderNovedades","renderCargaDiaria","renderNomina","renderHistorial","renderCompensatorios","renderRanking","confirmarGuardarNovedad","guardarCargaDiaria","onCargaZonaChange","_guardarAsignacion","_guardarNovedad","_guardarNovedadesBulk"]);</script>
-<script>window.addEventListener("load",function(){var m=function(){if(window.RrhhEnvio){window.RrhhEnvio.montar("#rrhh-conexion",{gerencia:AREA_RRHH});montarNominaRrhh();return true;}};if(!m())setTimeout(m,800);});</script>
+<script>window.addEventListener("load",function(){var m=function(){if(window.RrhhEnvio){window.RrhhEnvio.montar("#rrhh-conexion",{gerencia:AREA_RRHH,portal:PORTAL_RRHH});montarNominaRrhh();return true;}};if(!m())setTimeout(m,800);});</script>
 </body>
 </html>
