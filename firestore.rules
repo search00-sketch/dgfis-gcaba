@@ -50,6 +50,18 @@ service cloud.firestore {
       allow write: if esAdmin();
     }
 
+    // Vínculo con la cuenta de RRHH (Base DGFIS) de quien usa allí otro correo. Lo escribe la propia persona al conectarse a
+    // mano (acaba de entrar con las dos claves) y lo lee personal-auth.js al iniciar sesión. Solo el correo y la fecha.
+    match /rrhh_vinculos/{uid} {
+      allow read: if logueado() && (request.auth.uid == uid || esAdmin());
+      allow delete: if logueado() && (request.auth.uid == uid || esAdmin());
+      allow create, update: if logueado() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['correo_rrhh', 'fecha'])
+        && request.resource.data.correo_rrhh is string
+        && request.resource.data.correo_rrhh.matches('^[^@ ]+@[^@ ]+$')
+        && request.resource.data.fecha is string;
+    }
+
     // ---- Permisos: lectura pública (buscador interno, diseño original
     // del proyecto: cualquiera puede buscar, sólo admin puede cargar) -----
     match /permisos_chunks/{doc} { allow read: if true; allow write: if esAdmin(); }

@@ -146,6 +146,31 @@ function conectarRrhh(email, clave){
     .then(r=>{ console.info(r && r.ok ? "Base DGFIS: conectado como "+email+"." : "Base DGFIS: sin sesión automática ("+((r&&r.motivo)||"?")+")."); })
     .catch(e=>console.warn("Base DGFIS no disponible:", e));
 }
+// Vínculo cuenta del portal ↔ correo de RRHH (rrhh_vinculos/{uid}), para quien usa un correo distinto en Base DGFIS. Lo guarda
+// la propia persona la primera vez que se conecta a mano en el panel (acaba de probar las dos claves); desde ahí, entrar al
+// portal alcanza para conectar a RRHH, en cualquier PC. Sin vínculo se usa el mismo correo del portal.
+async function correoRrhh(emailPortal){
+  try{
+    const u=window._auth&&window._auth.currentUser;
+    if(u){ const s=await window._fGetDoc(window._fDoc(window._db,"rrhh_vinculos",u.uid)); if(s.exists()&&s.data().correo_rrhh) return String(s.data().correo_rrhh).toLowerCase(); }
+  }catch(e){ console.warn("No se pudo leer el vínculo con RRHH:", e); }
+  return String(emailPortal||"").toLowerCase();
+}
+function conectarRrhhVinculado(emailPortal, clave){
+  if(!rrhhPrueba()) return;
+  correoRrhh(emailPortal).then(correo=>conectarRrhh(correo, clave));
+}
+window.addEventListener("rrhh-conectado", async (e)=>{
+  if(!rrhhPrueba()||!e.detail||!e.detail.aMano) return;
+  const u=window._auth&&window._auth.currentUser;
+  if(!u||!window._fSetDoc) return;
+  const correo=String(e.detail.email||"").toLowerCase();
+  try{
+    if(correo===String(u.email||"").toLowerCase() || correo===await correoRrhh("")) return; // mismo correo o ya vinculado
+    await window._fSetDoc(window._fDoc(window._db,"rrhh_vinculos",u.uid),{correo_rrhh:correo, fecha:new Date().toISOString()});
+    console.info("Base DGFIS: vínculo guardado (portal "+u.email+" ↔ RRHH "+correo+"). La próxima vez conecta solo.");
+  }catch(err){ console.warn("No se pudo guardar el vínculo con RRHH:", err); }
+});
 function desconectarRrhh(){
   if(!rrhhPrueba()) return Promise.resolve();
   // Sin red no tiene que trabar la salida del portal: a los 3 s se sigue igual.
@@ -192,14 +217,14 @@ async function doLogin(){
       }
       // Con el interruptor prendido también se acepta el correo de la cuenta del portal (además del usuario).
       await window._fSignIn(window._auth, u, p);
-      conectarRrhh(u, p);
+      conectarRrhhVinculado(u, p);
       return;
     }
     const lookupSnap = await window._fGetDoc(window._fDoc(window._db, "login_lookup", u));
     if(!lookupSnap.exists()) { console.error("doLogin(): login_lookup/"+u+" no existe."); showLoginErr("Usuario o contraseña incorrectos."); return; }
     const { email } = lookupSnap.data();
     await window._fSignIn(window._auth, email, p);
-    conectarRrhh(email, p);
+    conectarRrhhVinculado(email, p);
     // onAuthStateChanged (activado por restaurarSesion) actualiza
     // loggedUser y la UI solo — acá no hace falta nada más en el caso de
     // éxito.
@@ -252,8 +277,7 @@ async function guardarCambioPassPropia(){
     toast("✅ Contraseña actualizada.");
     // Misma clave en Base DGFIS (si hay sesión de RRHH con el mismo correo y tenía la misma clave).
     if(rrhhPrueba()){
-      const email=window._auth.currentUser.email;
-      import(_RRHH_MODULO).then(m=>m.cambiarClave(email, actual, nueva)).then(r=>{
+      correoRrhh(window._auth.currentUser.email).then(email=>import(_RRHH_MODULO).then(m=>m.cambiarClave(email, actual, nueva))).then(r=>{
         if(r.ok) toast("✅ También se cambió en Base DGFIS (RRHH).");
         else if(r.motivo!=="sin-sesion-rrhh" && r.motivo!=="otra-cuenta") toast("⚠️ En Base DGFIS la clave no se cambió ("+r.motivo+"): la próxima vez conectate a mano y aceptá igualarla.");
       }).catch(e=>console.warn("Base DGFIS no disponible:", e));
