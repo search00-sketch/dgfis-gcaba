@@ -572,6 +572,7 @@
 <script>window.MODULO_ID='novedades';</script>
 <script src="personal-auth.js?v=10"></script>
 <script src="personal-dominio.js?v=14"></script>
+<script src="rrhh-licencias.js?v=1"></script>
 <script src="personal-datos.js?v=7"></script>
 <script src="https://base-dgfis.web.app/modulo/v1/mapeo-portales.js"></script>
 <script type="module" src="https://base-dgfis.web.app/modulo/v1/rrhh-envio.js"></script>
@@ -1410,39 +1411,9 @@ const PORTAL_RRHH="dgfis-gcaba";
 // Licencia médica y ordinaria: la fuente es RRHH. El portal ya no las carga (formulario, carga diaria, importación) y las muestra
 // desde RRHH en el día. Las que ya estaban cargadas en el portal quedan como historial y se pueden seguir editando.
 const TIPOS_DE_RRHH=["Licencia Médica","Licencia Ordinaria"];
-const TIPO_RRHH_A_PORTAL={"LICENCIA MEDICA":"Licencia Médica","LICENCIA ORDINARIA":"Licencia Ordinaria"};
 function esTipoDeRrhh(t){return TIPOS_DE_RRHH.includes(t);}
-const EST_RRHH_A_PORTAL={VALIDADA:"Aprobada",PENDIENTE:"Pendiente",OBSERVADA:"A la espera de más información"};
-// Arma window.novedadesRrhh con las licencias médicas y ordinarias de RRHH que el portal no tiene (para no duplicar las que ya
-// estaban cargadas acá). Se llama al abrir la página (cuando hay sesión de RRHH) y al actualizar la pestaña Licencias RRHH.
-function armarNovedadesRrhh(){
-  if(!_licRrhh) return;
-  const porCuil={}; for(const p of (window.nomina||[])) if(p.cuil) porCuil[String(p.cuil)]=p;
-  const propias={}; for(const n of (window.novedades||[])) if(n.licIni&&(n.tipo||"").toLowerCase().includes("licencia")) (propias[n.personaId]=propias[n.personaId]||[]).push(n);
-  const lista=[];
-  for(const l of _licRrhh.licencias){
-    const tipo=TIPO_RRHH_A_PORTAL[l.tipo], est=EST_RRHH_A_PORTAL[l.est], p=porCuil[String(l.cuil)];
-    if(!tipo||!est||!p||!l.inicio) continue;
-    const ini=l.inicio, fin=l.fin||l.inicio;
-    if((propias[p.id]||[]).some(n=>n.licIni<=fin&&(n.licFin||n.licIni)>=ini)) continue;
-    lista.push({id:"rrhh-"+l.id, personaId:p.id, tipo, fecha:ini, licIni:ini, licFin:fin, estadoLic:est, detalle:"Desde RRHH (Base DGFIS)"+(l.motivo?": "+l.motivo:""), origenRrhh:true});
-  }
-  window.novedadesRrhh=lista;
-  if(typeof invalidarIndicesPersonal==="function") invalidarIndicesPersonal();
-  if(typeof renderAll==="function") renderAll();
-}
-// Espera la sesión de RRHH (se abre sola al entrar) y los datos del portal, y trae las licencias una vez.
-(function esperarLicRrhh(){
-  let intentos=0;
-  const t=setInterval(async()=>{
-    intentos++;
-    const listo=window.RrhhEnvio&&window.RrhhEnvio.conectado&&window.RrhhEnvio.conectado()&&(window.nomina||[]).length;
-    if(!listo){ if(intentos>60) clearInterval(t); return; }
-    clearInterval(t);
-    try{ if(!_licRrhh){ const v=await window.RrhhEnvio.licenciasDe(AREA_RRHH); if(v) _licRrhh=v; } armarNovedadesRrhh(); }
-    catch(e){ console.warn("No se pudieron traer las licencias de RRHH:", e); }
-  },2000);
-})();
+// Las licencias activas de RRHH entran en el día (ver rrhh-licencias.js); _licRrhh es la misma vista que usa la pestaña.
+if(window.RrhhLicencias) window.RrhhLicencias.iniciar({gerencia:AREA_RRHH, alCargar:(v)=>{_licRrhh=v;}, alActualizar:()=>{ if(typeof renderAll==="function") renderAll(); }});
 // La nómina (activos y bajas) sigue a RRHH: compara y aplica lo tildado con la misma baja/reactivación de la pestaña Nómina.
 function montarNominaRrhh(){
   if(!window.RrhhEnvio||!window.RrhhEnvio.panelNomina) return false;
@@ -1468,7 +1439,7 @@ async function cargarLicRrhh(forzar){
     const v=await window.RrhhEnvio.licenciasDe(AREA_RRHH);
     if(!v){est.textContent="RRHH todavía no publicó las licencias de "+AREA_RRHH+".";return;}
     _licRrhh=v;
-    armarNovedadesRrhh();
+    if(window.RrhhLicencias) window.RrhhLicencias.poner(v);
     const tipos=[...new Set(v.licencias.map(l=>l.tipo).filter(Boolean))].sort();
     document.getElementById("lr-tipo").innerHTML='<option value="">Todos los tipos</option>'+tipos.map(t=>'<option>'+esc(t)+'</option>').join("");
     const anios=[...new Set(v.licencias.map(l=>String(l.inicio||"").slice(0,4)).filter(a=>/^\d{4}$/.test(a)))].sort().reverse();
