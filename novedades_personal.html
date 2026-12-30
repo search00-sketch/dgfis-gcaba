@@ -136,6 +136,11 @@
   <button class="sync-refresh" onclick="forzarRecarga()">⟳ Actualizar</button>
 </div>
 
+<!-- Conexión con RRHH (Base DGFIS): solo la ve quien puede editar novedades (ver _onLogin). -->
+<div id="rrhh-zona" style="display:none">
+<div id="rrhh-conexion" style="max-width:1100px;margin:0 auto"></div>
+<div id="rrhh-nomina" style="max-width:1100px;margin:0 auto"></div>
+</div>
 <div class="layout-row">
 <div class="tabs">
   <button class="tab active" onclick="window.cambiarTab('novedades',this)">📋 Novedades del día</button>
@@ -456,6 +461,11 @@
           <div class="form-field"><label class="fl">Días</label><input type="number" min="0.5" step="0.5" class="form-input" id="mn-comp-dias" placeholder="Ej: 1"></div>
         </div>
       </div>
+      <div id="mn-min-wrap" style="display:none;margin-bottom:12px">
+        <label class="fl">Minutos de demora</label>
+        <input type="number" min="1" max="600" step="1" class="form-input" id="mn-minutos" placeholder="Ej: 20">
+        <div class="nov-info" style="margin-top:6px">⏱️ RRHH suma estos minutos por agente (mes y año).</div>
+      </div>
       <div id="mn-lic-estado" style="display:none;margin-bottom:12px">
         <label class="fl" id="mn-lic-estado-label">Estado de la licencia</label>
         <select class="form-input" id="mn-lic-estado-sel">
@@ -545,6 +555,8 @@
 <script src="personal-auth.js?v=9"></script>
 <script src="personal-dominio.js?v=13"></script>
 <script src="personal-datos.js?v=7"></script>
+<script src="https://base-dgfis.web.app/modulo/v1/mapeo-portales.js"></script>
+<script type="module" src="https://base-dgfis.web.app/modulo/v1/rrhh-envio.js"></script>
 
 <script type="module">
 
@@ -646,6 +658,8 @@ window._onLogin = function(lu){
     document.getElementById("tabTiposNovedad").style.display="";
   }
   if(typeof puedeEditar==="function"&&puedeEditar()) document.getElementById("comp-import-box").style.display="";
+  // RRHH: el panel de conexión y la nómina, solo para quien carga novedades.
+  document.getElementById("rrhh-zona").style.display=(typeof puedeEditar==="function"&&puedeEditar())?"":"none";
 };
 
 // ============================================================
@@ -1263,6 +1277,7 @@ function abrirModalNovedad(pid){
   document.getElementById("mn-comp-campos").style.display="none";
   document.getElementById("mn-comp-hasta").value="";
   document.getElementById("mn-comp-dias").value="1";
+  document.getElementById("mn-minutos").value="";document.getElementById("mn-min-wrap").style.display="none";
   selCompMov("otorgado");
   renderTiposGrid(null);
   const input=document.getElementById("mn-persona-input");
@@ -1292,6 +1307,7 @@ function editarNovedad(id){
   document.getElementById("mn-comp-hasta").value=(esComp&&n.licFin&&n.licFin!==n.fecha)?n.licFin:"";
   document.getElementById("mn-comp-dias").value=esComp?compDiasDe(n):"1";
   selCompMov(esComp?compMovimientoDe(n):"otorgado");
+  document.getElementById("mn-minutos").value=n.minutos||"";document.getElementById("mn-min-wrap").style.display=n.tipo.toLowerCase()==="llegada tarde"?"":"none";
   renderTiposGrid(n.tipo);
   const p=window.nomina.find(x=>x.id===n.personaId);
   document.getElementById("mn-persona-input").style.display="none";
@@ -1325,6 +1341,7 @@ function selTipo(btn,tipo){
   document.getElementById("mn-lic-estado").style.display=(esLic||esComp)?"":"none";
   document.getElementById("mn-lic-estado-label").textContent=esComp?"Estado":"Estado de la licencia";
   document.getElementById("mn-comp-campos").style.display=esComp?"":"none";
+  document.getElementById("mn-min-wrap").style.display=tipo.toLowerCase()==="llegada tarde"?"":"none";
   actualizarLabelFecha();
   // Un compensatorio cargado a mano ya está decidido casi siempre: se
   // propone "Aprobada" (se puede cambiar a Pendiente si falta el OK).
@@ -1359,6 +1376,31 @@ function textoMovComp(n){
   const d=compDiasDe(n);
   return COMP_MOV_LABEL[compMovimientoDe(n)]+" · "+d+" día"+(d===1?"":"s");
 }
+// Envío a RRHH (Base DGFIS): solo llegadas tarde y compensatorios tomados y aprobados, y solo al cargarlos (no al editar).
+const AREA_RRHH="VENTA ILEGAL";
+// La nómina (activos y bajas) sigue a RRHH: compara y aplica lo tildado con la misma baja/reactivación de la pestaña Nómina.
+function montarNominaRrhh(){
+  if(!window.RrhhEnvio||!window.RrhhEnvio.panelNomina) return false;
+  window.RrhhEnvio.panelNomina("#rrhh-nomina",{
+    gerencia:AREA_RRHH,
+    listar:()=>window.nomina.map(p=>({id:p.id,nombre:p.nombre,cuil:p.cuil||"",activo:p.estado!=="Baja"})),
+    baja:async(x,motivo)=>{const p=window.nomina.find(n=>n.id===x.id);if(!p)return;const act={...p,estado:"Baja",motivoBaja:motivo,fechaBaja:getFecha()};await window._guardarPersona(act);const i=window.nomina.findIndex(n=>n.id===x.id);if(i>=0)window.nomina[i]=act;renderAll();},
+    reactivar:async(x)=>{const p=window.nomina.find(n=>n.id===x.id);if(!p)return;const act={...p,estado:"Activo"};delete act.motivoBaja;delete act.fechaBaja;await window._guardarPersona(act);const i=window.nomina.findIndex(n=>n.id===x.id);if(i>=0)window.nomina[i]=act;renderAll();}
+  });
+  return true;
+}
+async function enviarARrhh(nov,esNueva){
+  if(!window.RrhhEnvio) return null;
+  const t=(nov.tipo||"").toLowerCase();
+  if(t!=="llegada tarde"&&t!=="compensatorio") return null;
+  // Solo quien está conectado con el rol área de la gerencia envía; para el resto, ningún aviso (la novedad queda en el portal).
+  if(!window.RrhhEnvio.puedeCargar||!window.RrhhEnvio.puedeCargar(AREA_RRHH)) return null;
+  if(!esNueva) return "no se reenvía al editar";
+  if(t==="compensatorio"&&nov.compMovimiento==="descontado"&&nov.estadoLic!=="Aprobada") return "el compensatorio no está aprobado: no se envía";
+  const p=window.nomina.find(x=>x.id===nov.personaId)||{};
+  const r=await window.RrhhEnvio.enviar(nov,{nombre:p.nombre,cuit:p.cuil,area:AREA_RRHH},{gerencias:{[AREA_RRHH]:AREA_RRHH}});
+  return r.mensaje;
+}
 function revisarNovedad(){
   if(!puedeEditar()){toast("🔒 Sólo lectura: no tenés permiso para editar este módulo.");return;}
   if(!_novPersonaId){alert("Seleccioná una persona.");return;}
@@ -1389,6 +1431,7 @@ function revisarNovedad(){
       nov.licIni=fechaNov;nov.licFin=hasta;
     }
   }
+  if(_novTipo.toLowerCase()==="llegada tarde"){const m=parseInt(document.getElementById("mn-minutos").value,10);if(!(m>0)){alert("Indicá los minutos de demora.");return;}nov.minutos=m;}
   const original=_editNovId?window.novedades.find(x=>x.id===_editNovId):null;
   if(original&&original._chunk!==undefined) nov._chunk=original._chunk;
   conAuditoria(nov,original);
@@ -1408,6 +1451,7 @@ function renderConfirmNovedad(nov){
   ];
   if(nov.estadoLic) filas.push(["Estado",badgeEstadoLic(nov.estadoLic)]);
   if(esCompensatorio(nov.tipo)) filas.push(["Movimiento",esc(textoMovComp(nov))]);
+  if(nov.minutos) filas.push(["Minutos de demora",esc(String(nov.minutos))]);
   filas.push(["Detalle",nov.detalle?esc(nov.detalle):"—"]);
   document.getElementById("mn-confirm-ficha").innerHTML=filas.map(([k,v])=>
     "<div class=\"ficha-item\"><div class=\"ficha-key\">"+k+"</div><div class=\"ficha-val\">"+v+"</div></div>"
@@ -1421,6 +1465,7 @@ async function confirmarGuardarNovedad(){
   const nov=_novPendiente;
   try{
     await window._guardarNovedad(nov);
+    const envio=await enviarARrhh(nov,!_editNovId);
     // Recién si el guardado en Firestore funcionó se refleja en la lista
     // local y se cierra el modal — si falla, sigue abierto con los mismos
     // datos cargados para poder reintentar, en vez de dar por guardado algo
@@ -1434,7 +1479,7 @@ async function confirmarGuardarNovedad(){
     cerrarModal("modal-novedad-overlay");
     renderAll();
     if(document.getElementById("panel-compensatorios").classList.contains("active")) renderCompensatorios();
-    toast("✅ Novedad guardada");
+    toast("✅ Novedad guardada"+(envio?" · RRHH: "+envio:""),envio?6000:2400);
     _novPendiente=null;
   }catch(e){toast("❌ Error al guardar: "+e.message,4000);console.error(e);}
 }
@@ -2699,5 +2744,6 @@ async function renombrarTipoNov(idx, nuevoNombre) {
 </script>
 <script src="personal-nav.js?v=6"></script>
 <script>perfInstrumentar(["cargarTodo","init","renderAll","actualizarBadgeActivos","renderNovedades","renderCargaDiaria","renderNomina","renderHistorial","renderCompensatorios","renderRanking","confirmarGuardarNovedad","guardarCargaDiaria","onCargaZonaChange","_guardarAsignacion","_guardarNovedad","_guardarNovedadesBulk"]);</script>
+<script>window.addEventListener("load",function(){var m=function(){if(window.RrhhEnvio){window.RrhhEnvio.montar("#rrhh-conexion",{gerencia:AREA_RRHH});montarNominaRrhh();return true;}};if(!m())setTimeout(m,800);});</script>
 </body>
 </html>

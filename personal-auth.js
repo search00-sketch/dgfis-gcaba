@@ -126,6 +126,56 @@ function restaurarSesion(){
   });
 }
 
+// -- SESIÓN RRHH (Base DGFIS) -------------------------------------
+// El módulo compartido con RRHH se carga desde Base DGFIS (una sola copia para todos los portales). Al loguearse en el
+// portal se abre también la sesión de Base DGFIS con el mismo correo y clave (si allí no existe o la clave es otra, no
+// pasa nada: queda el panel para conectarse a mano). Al salir se cierran las dos. window.RRHH_MODULO permite probar
+// contra otra URL (p. ej. el emulador de hosting).
+const _RRHH_MODULO = window.RRHH_MODULO || "https://base-dgfis.web.app/modulo/v1/rrhh-envio.js";
+// En producción para todos (_RRHH_PARA_TODOS = true). Interruptor por navegador: ?rrhh_prueba=0 lo apaga en ese navegador
+// (por si algo falla) y ?rrhh_prueba=1 lo vuelve a prender. Con _RRHH_PARA_TODOS = false vuelve a ser solo para quien lo prende.
+const _RRHH_PARA_TODOS = true;
+(function(){ try{ const v=new URLSearchParams(location.search).get("rrhh_prueba");
+  if(v==="1"){ localStorage.setItem("rrhh_prueba","1"); console.info("Base DGFIS: sesión única de prueba ACTIVADA en este navegador."); }
+  else if(v==="0"){ localStorage.setItem("rrhh_prueba","0"); console.info("Base DGFIS: conexión con RRHH desactivada en este navegador."); }
+}catch(e){} })();
+function rrhhPrueba(){ try{ const v=localStorage.getItem("rrhh_prueba"); return _RRHH_PARA_TODOS ? v!=="0" : v==="1"; }catch(e){ return _RRHH_PARA_TODOS; } }
+function conectarRrhh(email, clave){
+  if(!rrhhPrueba()) return;
+  import(_RRHH_MODULO).then(m=>m.conectar(email, clave))
+    .then(r=>{ console.info(r && r.ok ? "Base DGFIS: conectado como "+email+"." : "Base DGFIS: sin sesión automática ("+((r&&r.motivo)||"?")+")."); })
+    .catch(e=>console.warn("Base DGFIS no disponible:", e));
+}
+function desconectarRrhh(){
+  if(!rrhhPrueba()) return Promise.resolve();
+  // Sin red no tiene que trabar la salida del portal: a los 3 s se sigue igual.
+  return Promise.race([import(_RRHH_MODULO).then(m=>m.desconectar()), new Promise(r=>setTimeout(r,3000))]).catch(()=>{});
+}
+
+// -- CUENTA ÚNICA (Base DGFIS + puente de identidad) ---------------
+// Con el interruptor de prueba prendido, si en "Usuario" se escribe un correo se intenta primero entrar con la cuenta única:
+// sesión de Base DGFIS -> el puente devuelve un token de ESTE proyecto para la cuenta que la persona ya tiene en el portal ->
+// signInWithCustomToken. El portal sigue viendo el mismo usuario (mismo uid y correo), así que perfiles y reglas no cambian.
+// Si no se puede (no hay cuenta única, falta el vínculo, el puente no responde), sigue el login de siempre.
+// Apagado: el puente vive en Hostinguillo y la red de GCABA no deja llegar a ese dominio. Prenderlo cuando el puente esté en un
+// dominio accesible (ver puente-identidad/README.md). Mientras tanto se usa la misma clave en las dos cuentas.
+const _CUENTA_UNICA_ACTIVA = false;
+const _PORTAL_ID = "dgfis-gcaba";
+async function loginCuentaUnica(email, clave){
+  const m = await import(_RRHH_MODULO);
+  const c = await m.conectar(email, clave);
+  if(!c.ok) return {ok:false, motivo:c.motivo};
+  const s = await m.sesionPortal(_PORTAL_ID);
+  if(!s.ok){ await m.desconectar(); return {ok:false, motivo:s.motivo}; }
+  // signInWithCustomToken tiene que salir del MISMO SDK que window._auth (las páginas usan 10.12.0 o 10.13.0).
+  const v=((window._auth&&window._auth.config&&window._auth.config.sdkClientVersion)||"").match(/JsCore\/([\d.]+)/);
+  if(!v) return {ok:false, motivo:"no se pudo saber la versión de Firebase de la página"};
+  const fa = await import("https://www.gstatic.com/firebasejs/"+v[1]+"/firebase-auth.js");
+  await fa.signInWithCustomToken(window._auth, s.token);
+  console.info("Cuenta única: entraste al portal como "+s.email+".");
+  return {ok:true};
+}
+
 async function doLogin(){
   const u=document.getElementById("lUser").value.trim().toLowerCase();
   const p=document.getElementById("lPass").value;
@@ -134,10 +184,22 @@ async function doLogin(){
   const btn=document.getElementById("loginBtn");
   if(btn){btn.disabled=true;btn.textContent="Verificando…";}
   try{
+    if(rrhhPrueba() && u.includes("@")){
+      if(_CUENTA_UNICA_ACTIVA){
+        const r = await loginCuentaUnica(u, p).catch(e=>({ok:false, motivo:e.message}));
+        if(r.ok) return;
+        console.info("Cuenta única: no se pudo ("+r.motivo+"). Se intenta con la cuenta del portal.");
+      }
+      // Con el interruptor prendido también se acepta el correo de la cuenta del portal (además del usuario).
+      await window._fSignIn(window._auth, u, p);
+      conectarRrhh(u, p);
+      return;
+    }
     const lookupSnap = await window._fGetDoc(window._fDoc(window._db, "login_lookup", u));
     if(!lookupSnap.exists()) { console.error("doLogin(): login_lookup/"+u+" no existe."); showLoginErr("Usuario o contraseña incorrectos."); return; }
     const { email } = lookupSnap.data();
     await window._fSignIn(window._auth, email, p);
+    conectarRrhh(email, p);
     // onAuthStateChanged (activado por restaurarSesion) actualiza
     // loggedUser y la UI solo — acá no hace falta nada más en el caso de
     // éxito.
@@ -156,7 +218,7 @@ function showLoginErr(m){
 }
 
 function doLogout(){
-  window._fSignOut(window._auth).finally(()=>location.reload());
+  desconectarRrhh().finally(()=>window._fSignOut(window._auth).finally(()=>location.reload()));
 }
 
 // -- CAMBIAR CONTRASEÑA PROPIA -----------------------------------
@@ -188,6 +250,14 @@ async function guardarCambioPassPropia(){
     await window._fUpdatePassword(window._auth.currentUser, nueva);
     cerrarModal("modal-cambiar-pass-overlay");
     toast("✅ Contraseña actualizada.");
+    // Misma clave en Base DGFIS (si hay sesión de RRHH con el mismo correo y tenía la misma clave).
+    if(rrhhPrueba()){
+      const email=window._auth.currentUser.email;
+      import(_RRHH_MODULO).then(m=>m.cambiarClave(email, actual, nueva)).then(r=>{
+        if(r.ok) toast("✅ También se cambió en Base DGFIS (RRHH).");
+        else if(r.motivo!=="sin-sesion-rrhh" && r.motivo!=="otra-cuenta") toast("⚠️ En Base DGFIS la clave no se cambió ("+r.motivo+"): la próxima vez conectate a mano y aceptá igualarla.");
+      }).catch(e=>console.warn("Base DGFIS no disponible:", e));
+    }
   }catch(e){
     err.textContent = (e.code==="auth/invalid-credential"||e.code==="auth/wrong-password")
       ? "La contraseña actual no es correcta." : ("Error: "+e.message);
