@@ -159,8 +159,9 @@ function esNovedadAusencia(tipo){
   const t=(tipo||'').toLowerCase();
   return t.includes('licencia')||t.includes('ausencia')||t.includes('compensatorio')||t.includes('articulo')||t.includes('artículo');
 }
+// Lo que viene de RRHH (window.novedadesRrhh, origenRrhh) es siempre una ausencia del día: licencia, franco, artículo o estudio.
 function personaAusenteEnFecha(pid,fecha){
-  return novedadesDePersona(pid).some(n=>esNovedadAusencia(n.tipo)&&!esMovimientoSoloSaldo(n)&&n.estadoLic!=='Rechazada'&&novedadCubreFecha(n,fecha));
+  return novedadesDePersona(pid).some(n=>(n.origenRrhh||esNovedadAusencia(n.tipo))&&!esMovimientoSoloSaldo(n)&&n.estadoLic!=='Rechazada'&&novedadCubreFecha(n,fecha));
 }
 
 function badgeTurno(t){return `<span class="badge ${TURNOS_BADGE[t]||'bdg-admin'}">${esc(t||'—')}</span>`;}

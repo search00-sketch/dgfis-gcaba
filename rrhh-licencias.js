@@ -11,38 +11,50 @@
 // ============================================================
 (function () {
   "use strict";
-  // Tipos de RRHH que son licencia (la persona no trabaja ese día) → tipo con el que se muestran en el portal.
-  // personal-dominio.js trata como ausencia todo tipo que contenga «licencia».
+  // Tipos de RRHH en los que la persona no trabaja ese día → tipo con el que se muestran en el portal. personaAusenteEnFecha()
+  // (personal-dominio.js) los toma como ausencia por venir de RRHH. El franco compensatorio se muestra como «Franco» a propósito:
+  // un tipo que diga «compensatorio» entraría en el saldo de compensatorios del portal y lo descontaría dos veces.
   const TIPO_PORTAL = {
     "LICENCIA MEDICA": "Licencia Médica",
     "LICENCIA ORDINARIA": "Licencia Ordinaria",
     "LICENCIA ORDINARIA - INJUSTIFICADA": "Licencia",
     "LICENCIA EXTENDIDA": "Licencia",
     "LICENCIA VARIAS": "Licencia",
+    "FRANCO COMPENSATORIO": "Franco",
+    "ARTICULOS": "Artículo",
+    "DIA DE ESTUDIO": "Día de estudio",
+  };
+  const esAusenciaDelPortal = (n) => {
+    const t = (n.tipo || "").toLowerCase();
+    if (/compensatorio/.test(t) && ["otorgado", "corte", "vencido", "quita"].includes(n.compMovimiento)) return false; // solo saldo
+    return /licencia|ausencia|compensatorio|articulo|artículo|estudio/.test(t);
   };
   // Estados de RRHH que cuentan (las rechazadas no).
   const ESTADO_PORTAL = { VALIDADA: "Aprobada", PENDIENTE: "Pendiente", OBSERVADA: "A la espera de más información" };
 
   let vista = null, opciones = {};
+  const quitarTildes = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
   function armar() {
     if (!vista) return;
     const porCuil = {};
     for (const p of (window.nomina || [])) if (p.cuil) porCuil[String(p.cuil)] = p;
-    // Licencias que el portal ya tiene (para no duplicarlas): cualquier novedad de tipo licencia con rango.
+    // Ausencias que el portal ya tiene (para no duplicarlas): licencias, ausencias, compensatorios tomados, artículos, estudio.
     const propias = {};
     for (const n of (window.novedades || [])) {
-      if (n.licIni && (n.tipo || "").toLowerCase().includes("licencia")) (propias[n.personaId] = propias[n.personaId] || []).push(n);
+      if (!esAusenciaDelPortal(n)) continue;
+      const desde = n.licIni || n.fecha, hasta = n.licFin || n.licIni || n.fecha;
+      if (desde) (propias[n.personaId] = propias[n.personaId] || []).push({ desde, hasta: hasta || desde });
     }
     const lista = [];
     for (const l of vista.licencias || []) {
       const tipo = TIPO_PORTAL[l.tipo], est = ESTADO_PORTAL[l.est], p = porCuil[String(l.cuil)];
       if (!tipo || !est || !p || !l.inicio) continue;
       const ini = l.inicio, fin = l.fin || l.inicio;
-      if ((propias[p.id] || []).some((n) => n.licIni <= fin && (n.licFin || n.licIni) >= ini)) continue;
+      if ((propias[p.id] || []).some((n) => n.desde <= fin && n.hasta >= ini)) continue;
       lista.push({
         id: "rrhh-" + l.id, personaId: p.id, tipo, fecha: ini, licIni: ini, licFin: fin, estadoLic: est,
-        detalle: "Desde RRHH (Base DGFIS)" + (l.tipo !== tipo.toUpperCase() ? " · " + l.tipo : "") + (l.motivo ? ": " + l.motivo : ""),
+        detalle: "Desde RRHH (Base DGFIS)" + (l.tipo !== quitarTildes(tipo).toUpperCase() ? " · " + l.tipo : "") + (l.motivo ? ": " + l.motivo : ""),
         origenRrhh: true,
       });
     }
