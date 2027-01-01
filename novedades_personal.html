@@ -462,9 +462,10 @@
       <div id="mn-lic-fechas" style="display:none;margin-bottom:12px">
         <div class="nov-info">📋 Las licencias se aplican a un rango de fechas.</div>
         <div class="lic-dates">
-          <div class="form-field"><label class="fl">Inicio</label><input type="date" class="form-input" id="mn-lic-inicio"></div>
-          <div class="form-field"><label class="fl">Fin</label><input type="date" class="form-input" id="mn-lic-fin"></div>
+          <div class="form-field"><label class="fl">Inicio</label><input type="date" class="form-input" id="mn-lic-inicio" oninput="renderAvisoRepetida()"></div>
+          <div class="form-field"><label class="fl">Fin</label><input type="date" class="form-input" id="mn-lic-fin" oninput="renderAvisoRepetida()"></div>
         </div>
+        <div id="mn-lic-repetida" style="display:none;margin-top:8px;background:#fff4e5;border-left:4px solid #b26a00;padding:8px 10px;font-size:13px;color:#7a4a00"></div>
       </div>
       <div id="mn-comp-campos" style="display:none;margin-bottom:12px">
         <div class="nov-info">⚖️ El compensatorio mueve el saldo de días de la persona (ver pestaña Compensatorios).</div>
@@ -1534,6 +1535,7 @@ function actualizarArchivoCert(){
 // Licencia ordinaria: días por período según RRHH (corresponden, tomados —con las pendientes de validar— y quedan), para
 // elegir de qué año sale. Si el período no lo tocó la persona, se propone el más viejo que todavía tiene días.
 function renderSaldoOrdinaria(){
+  renderAvisoRepetida();
   const caja=document.getElementById("mn-rrhh-saldo"), per=document.getElementById("mn-rrhh-periodo");
   if(_novTipo!=="Licencia Ordinaria"||!_novPersonaId){caja.style.display="none";return;}
   const v=window.RrhhLicencias&&window.RrhhLicencias.vista(), p=window.nomina.find(x=>x.id===_novPersonaId);
@@ -1553,6 +1555,30 @@ function licenciaEnRrhh(personaId,ini,fin){
   const v=window.RrhhLicencias&&window.RrhhLicencias.vista(), p=window.nomina.find(x=>x.id===personaId);
   if(!v||!p||!p.cuil) return null;
   return (v.licencias||[]).find(l=>String(l.cuil)===String(p.cuil)&&/^LICENCIA/.test(l.tipo||"")&&l.est!=="RECHAZADA"&&l.inicio<=fin&&(l.fin||l.inicio)>=ini)||null;
+}
+// Licencia ya cargada de esa persona que se cruza con [ini, fin]: primero las del portal y, si es una carga nueva, las que tiene
+// RRHH (al editar no, porque RRHH tiene la copia de la misma licencia). Devuelve {donde, tipo, inicio, fin, est} o null.
+function licenciaRepetida(personaId,ini,fin,exceptoId){
+  if(!personaId||!ini) return null;
+  fin=fin||ini;
+  const loc=(window.novedades||[]).find(n=>n.personaId===personaId&&n.id!==exceptoId&&n.estadoLic!=="Rechazada"&&n.licIni&&/licencia/i.test(n.tipo||"")&&n.licIni<=fin&&(n.licFin||n.licIni)>=ini);
+  if(loc) return {donde:loc.origenRrhh?"RRHH":"el portal",tipo:loc.tipo,inicio:loc.licIni,fin:loc.licFin||loc.licIni,est:loc.estadoLic||""};
+  if(exceptoId) return null;
+  const r=licenciaEnRrhh(personaId,ini,fin);
+  return r?{donde:"RRHH",tipo:r.tipo,inicio:r.inicio,fin:r.fin||r.inicio,est:r.est||""}:null;
+}
+function textoRepetida(r){
+  const fmt=(d)=>d?d.slice(8,10)+"/"+d.slice(5,7)+"/"+d.slice(0,4):"";
+  return "Esta persona ya tiene una licencia en esas fechas: "+r.tipo+" del "+fmt(r.inicio)+" al "+fmt(r.fin)+" (cargada en "+r.donde+(r.est?", "+r.est:"")+").";
+}
+// Aviso en el formulario apenas se eligen persona, tipo y fechas, antes de llegar a «Revisar».
+function renderAvisoRepetida(){
+  const caja=document.getElementById("mn-lic-repetida");
+  if(!caja) return;
+  const esLic=!!_novTipo&&_novTipo.toLowerCase().includes("licencia");
+  const r=esLic?licenciaRepetida(_novPersonaId,document.getElementById("mn-lic-inicio").value,document.getElementById("mn-lic-fin").value,_editNovId):null;
+  caja.style.display=r?"":"none";
+  caja.textContent=r?"⚠️ "+textoRepetida(r)+" Revisá que no sea la misma antes de cargarla.":"";
 }
 // Valida los datos de RRHH y, si es nueva, que se pueda enviar y que RRHH no la tenga ya. Devuelve un texto de error o "".
 function datosRrhhLic(nov,esNueva){
@@ -1654,6 +1680,10 @@ function revisarNovedad(){
   }
   if(_novTipo.toLowerCase()==="llegada tarde"){const m=parseInt(document.getElementById("mn-minutos").value,10);if(!(m>0)){alert("Indicá los minutos de demora.");return;}nov.minutos=m;}
   if(esTipoDeRrhh(_novTipo)){ const err=datosRrhhLic(nov,!_editNovId); if(err){alert(err);return;} }
+  if(nov.licIni&&_novTipo.toLowerCase().includes("licencia")){
+    const rep=licenciaRepetida(nov.personaId,nov.licIni,nov.licFin,_editNovId);
+    if(rep&&!confirm("⚠️ "+textoRepetida(rep)+"\n\n¿Es otra licencia y querés cargarla igual?")) return;
+  }
   _novArchivo=null;
   if(!_editNovId&&nov.tipo==="Licencia Médica"&&nov.certificado==="SI"){
     const f=(document.getElementById("mn-rrhh-arch").files||[])[0];
