@@ -101,6 +101,13 @@ table{width:100%;border-collapse:collapse;font-size:.81rem;}
 thead{background:var(--pri);color:#fff;}
 th{text-align:left;padding:9px 11px;font-weight:600;font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;}
 td{padding:8px 11px;border-bottom:1px solid var(--bor);}
+/* Tabla de registros: se ajusta al ancho de la pantalla (sin scroll lateral).
+   Cabeceras que se parten y menos relleno; las palabras no se cortan (sólo si no
+   entran), y los datos cortos (ID, fecha, actas, foto) no se parten. */
+.tbl-reg{font-size:.74rem;}
+.tbl-reg th{white-space:normal;letter-spacing:0;font-size:.64rem;padding:7px 5px;vertical-align:bottom;overflow-wrap:break-word;}
+.tbl-reg td{padding:6px 5px;vertical-align:top;overflow-wrap:break-word;}
+.tbl-reg td.nw{white-space:nowrap;}
 tr:last-child td{border-bottom:none;}
 tr:hover td{background:#f8fafc;}
 .bdg{display:inline-block;padding:1px 7px;border-radius:0;font-size:.66rem;font-weight:700;text-transform:uppercase;}
@@ -364,12 +371,12 @@ document.querySelectorAll('.overlay').forEach(o=>o.addEventListener('click',e=>{
       </div>
     </div>
     <div style="overflow-x:auto">
-      <table>
+      <table class="tbl-reg">
         <thead>
           <tr>
             <th>ID</th><th>Fecha</th><th>Inspector</th><th>Infractor</th><th>Turno</th>
             <th>Operativo</th><th>Zona</th><th>Dirección</th>
-            <th>Acta Secuestro</th><th>Acta Comprobación</th><th>Barrio</th><th>Precintos</th><th>Foto</th>
+            <th title="Acta de secuestro">Acta Sec.</th><th title="Acta de comprobación">Acta Comp.</th><th>Barrio</th><th>Precintos</th><th>Foto</th>
           </tr>
         </thead>
         <tbody id="tblBody"></tbody>
@@ -1093,19 +1100,19 @@ function renderTabla() {
     const fotoUrl = safeHref(r.fotoActa);
     return `
     <tr>
-      <td>${esc(r.id||'–')}</td>
-      <td>${fmtFecha(r.fecha)}</td>
+      <td class="nw">${esc(r.id||'–')}</td>
+      <td class="nw">${fmtFecha(r.fecha)}</td>
       <td>${esc(r.inspector||'–')}</td>
       <td>${esc(r.infractor||'–')}</td>
       <td>${esc(r.turno||'–')}</td>
       <td>${badgeOp(r.operativo)}</td>
       <td>${esc(r.zona||'–')}</td>
-      <td style="max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.direccion||'–')}</td>
-      <td>${esc(r.actaSecuestro||'–')}</td>
-      <td>${esc(r.actaComprobacion||'–')}</td>
+      <td>${esc(r.direccion||'–')}</td>
+      <td class="nw">${esc(r.actaSecuestro||'–')}</td>
+      <td class="nw">${esc(r.actaComprobacion||'–')}</td>
       <td>${esc(r.barrio||'–')}</td>
       <td>${(r.precintos||[]).length ? `<span title="${esc((r.precintos||[]).map(p=>p.precinto).join(', '))}">${esc((r.precintos||[]).map(p=>p.precinto).join(', '))}</span>` : '–'}</td>
-      <td>${fotoUrl ? `<a href="${esc(fotoUrl)}" target="_blank" rel="noopener" style="color:var(--pli);font-weight:600;text-decoration:none" title="${esc(fotoUrl)}">📄 Ver acta</a>` : '–'}</td>
+      <td class="nw">${fotoUrl ? `<a href="${esc(fotoUrl)}" target="_blank" rel="noopener" style="color:var(--pli);font-weight:600;text-decoration:none" title="${esc(fotoUrl)}">📄 Ver acta</a>` : '–'}</td>
     </tr>
   `;
   }).join('');
